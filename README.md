@@ -29,6 +29,14 @@ OpenXR can't choose where a container appears, so drag them by their handles unt
 Each toggle cube switches only its own container. The panel's mode button acts on container 1.
 Logs are prefixed `[C1]` and `[C2]`.
 
+Results on the XREAL Aura:
+
+- **Containers are ordered correctly against each other.** When two bounded containers overlap,
+  the one closer to the viewer hides the one behind it. So it's the ordering against **Compose XR
+  panels** that fails (see [Known limitation](#known-limitation)), not ordering between containers.
+- **Only one container is shown in immersive mode.** When a container switches to immersive, the
+  other one stops being rendered.
+
 ## Requirements
 
 - An Android XR device that supports `XR_EXT_spatial_container`. It was tested on the XREAL Aura.
@@ -81,7 +89,8 @@ MainActivity (Compose XR, Full Space Managed)
 ## Known limitation
 
 The Android XR compositor draws the spatial container **over** Compose XR panels whatever their
-distance.
+distance. Two spatial containers, however, are ordered correctly against each other (see
+[Two containers](#two-containers)).
 
 ![The Compose XR panel is closer to the viewer than the container, yet the cube, the toggle cube and the bounds wireframe are drawn over it](docs/images/occlusion-limitation.webp)
 
