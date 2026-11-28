@@ -15,7 +15,19 @@ panel shows the current mode and backend and has buttons for both switches.
 ![The OpenXR spatial container (rotating cube, bounds wireframe, white toggle cube) next to the Compose XR control panel](docs/images/side-by-side.webp)
 
 *The OpenXR spatial container in bounded mode, next to the Compose XR control panel, on an XREAL
-Aura. Both render correctly when they don't overlap.*
+Aura. Both render correctly when they don't overlap. (This screenshot predates the second
+container.)*
+
+### Two containers
+
+The app opens **two spatial containers with the same scene**, from one OpenXR session. This tests
+whether the compositor orders two containers correctly when they overlap on screen. Each one has an
+accent colour on its bounds wireframe and its toggle cube: **cyan for container 1**, **magenta for
+container 2**. Both are created by the same code with their own state and swapchains
+(`XrApp::Container` and `RenderTarget`), and they're submitted together in one `xrEndFrame`.
+OpenXR can't choose where a container appears, so drag them by their handles until they overlap.
+Each toggle cube switches only its own container. The panel's mode button acts on container 1.
+Logs are prefixed `[C1]` and `[C2]`.
 
 ## Requirements
 

@@ -27,9 +27,13 @@
 
 #include "renderer.h"
 
-// Owns the OpenXR instance/session and a single self-rendering Spatial Container.
+// Owns the OpenXR instance/session and several self-rendering Spatial Containers showing the same
+// scene. Each container has its own state and render target; everything else is shared.
 class XrApp {
 public:
+    // Number of containers created at start (identical content, different accent colours).
+    static constexpr int kContainerCount = 2;
+
     XrApp(JavaVM* vm, jobject activity, Renderer::Backend backend)
         : vm_(vm), activity_(activity), backend_(backend) {}
     ~XrApp();
@@ -38,32 +42,77 @@ public:
     // Processes OpenXR events. Sets *exitRequested when the app should quit.
     void PollEvents(bool* exitRequested);
     bool IsSessionRunning() const { return sessionRunning_; }
-    // Thread-safe: called from the UI thread.
+    // Thread-safe: called from the UI thread. Acts on the first container.
     void RequestToggle() { toggleRequested_ = true; }
     bool IsImmersive() const { return immersive_; }
     void RenderFrame();
     const char* RendererName() const { return renderer_ ? renderer_->Name() : "none"; }
 
 private:
+    // One spatial container and its per-container state.
+    struct Container {
+        int id = 0;  // 1-based, used in logs.
+        float accent[3] = {1.0f, 1.0f, 1.0f};
+        XrSpatialContainerEXT handle = XR_NULL_HANDLE;
+        XrSpace space = XR_NULL_HANDLE;
+        std::unique_ptr<RenderTarget> target;
+        bool visible = false;
+        bool interactable = false;
+        bool rendering = false;
+        bool closed = false;
+        bool lastCanSubmit = false;
+        bool toggleHovered = false;
+        XrSpatialContainerBoundsModeEXT boundsMode = XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT;
+        XrExtent3Df bounds = {0.6f, 0.6f, 0.6f};
+        bool infiniteBounds = false;
+        // Last values logged for BOUNDS_CHANGED, to skip repeated identical events.
+        XrExtent3Df lastLoggedBounds = {0, 0, 0};
+        XrSpatialContainerBoundsModeEXT lastLoggedBoundsMode =
+                XR_SPATIAL_CONTAINER_BOUNDS_MODE_MAX_ENUM_EXT;
+        bool lastLoggedInfinite = false;
+
+        bool Immersive() const {
+            return boundsMode == XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT;
+        }
+    };
+
+    // What one container submits in xrEndFrame; must stay alive until that call.
+    struct ContainerSubmission {
+        XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+        XrSpatialContainerCompositionLayerViewConfigurationEXT viewConfig{
+                XR_TYPE_SPATIAL_CONTAINER_COMPOSITION_LAYER_VIEW_CONFIGURATION_EXT};
+        XrCompositionLayerProjectionView views[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
+                                                     {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+        const XrCompositionLayerBaseHeader* layer = nullptr;
+        XrSpatialContainerLayerVolumeClippingEXT clipping{
+                XR_TYPE_SPATIAL_CONTAINER_LAYER_VOLUME_CLIPPING_EXT};
+    };
+
     bool CreateInstance();
     bool InitializeSystem();
     bool CreateSession();
     void CreateActions();
-    bool CreateContainer();
+    bool CreateContainer(Container& container);
+    void DestroyContainer(Container& container);
+    Container* FindContainer(XrSpatialContainerEXT handle);
+    void HandleContainerEvent(const XrEventDataBuffer& event);
     void PollActions(XrTime now);
-    XrVector3f ToggleCubeCenter() const;
-    bool AimHitsToggleCube(const XrPosef& aim) const;
+    XrVector3f ToggleCubeCenter(const Container& container) const;
+    bool AimHitsToggleCube(const Container& container, const XrPosef& aim) const;
+    void RequestBoundsMode(Container& container, XrSpatialContainerBoundsModeEXT mode);
+    void ToggleBoundsMode(Container& container);
+    void UpdateRenderingState(Container& container);
+    // Renders one container; returns true and fills `submission` if it has a layer this frame.
+    bool RenderContainer(Container& container, XrTime displayTime, ContainerSubmission* submission);
 
-    // Half extent of the white toggle cube, in meters.
+    // Half extent of the toggle cube, in meters.
     static constexpr float kToggleCubeHalf = 0.04f;
-    void RequestBoundsMode(XrSpatialContainerBoundsModeEXT mode);
-    void UpdateRenderingState();
 
     JavaVM* vm_;
     jobject activity_;  // Global ref owned by the caller.
     Renderer::Backend backend_;
     std::atomic<bool> toggleRequested_{false};
-    std::atomic<bool> immersive_{false};
+    std::atomic<bool> immersive_{false};  // Mirrors the first container, for the UI.
     JNIEnv* env_ = nullptr;
 
     XrInstance instance_ = XR_NULL_HANDLE;
@@ -75,28 +124,16 @@ private:
     XrViewConfigurationType viewConfigType_ = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
     std::vector<XrViewConfigurationView> configViews_;
     bool hasHandInteraction_ = false;
+    // Initial bounds mode of new containers (immersive if the system has no bounded mode).
+    XrSpatialContainerBoundsModeEXT initialBoundsMode_ = XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT;
 
-    XrSpatialContainerEXT container_ = XR_NULL_HANDLE;
-    XrSpace containerSpace_ = XR_NULL_HANDLE;
-    bool containerVisible_ = false;
-    bool containerInteractable_ = false;
-    bool containerRendering_ = false;
-    bool containerClosed_ = false;
-    bool lastCanSubmit_ = false;
-    XrSpatialContainerBoundsModeEXT boundsMode_ = XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT;
-    XrExtent3Df bounds_ = {0.6f, 0.6f, 0.6f};
-    bool infiniteBounds_ = false;
-    // Last values logged for BOUNDS_CHANGED, to skip repeated identical events.
-    XrExtent3Df lastLoggedBounds_ = {0, 0, 0};
-    XrSpatialContainerBoundsModeEXT lastLoggedBoundsMode_ = XR_SPATIAL_CONTAINER_BOUNDS_MODE_MAX_ENUM_EXT;
-    bool lastLoggedInfinite_ = false;
+    std::vector<std::unique_ptr<Container>> containers_;
 
     XrActionSet actionSet_ = XR_NULL_HANDLE;
     XrAction selectAction_ = XR_NULL_HANDLE;
     XrAction aimAction_ = XR_NULL_HANDLE;
     XrPath handPaths_[2] = {XR_NULL_PATH, XR_NULL_PATH};
     XrSpace aimSpaces_[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
-    bool toggleCubeHovered_ = false;
 
     std::unique_ptr<Renderer> renderer_;
 

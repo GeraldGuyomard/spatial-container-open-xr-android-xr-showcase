@@ -97,8 +97,8 @@ private fun ControlPanel() {
             modifier = Modifier.padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Spatial Container demo", style = MaterialTheme.typography.headlineSmall)
-            Text("Container mode: ${if (immersive) "immersive" else "bounded"}")
+            Text("Spatial Container showcase", style = MaterialTheme.typography.headlineSmall)
+            Text("Container 1 (cyan) mode: ${if (immersive) "immersive" else "bounded"}")
             Button(onClick = { ContainerRenderer.toggleBoundsMode() }) {
                 Text(if (immersive) "Switch to bounded" else "Switch to immersive")
             }

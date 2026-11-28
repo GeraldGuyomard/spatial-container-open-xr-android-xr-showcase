@@ -86,6 +86,11 @@ struct SwapchainImages {
     std::vector<VkImageView> views;
 };
 
+// Upper bound on live targets (containers), for the descriptor pool.
+constexpr uint32_t kMaxTargets = 8;
+
+class VulkanTarget;
+
 class VulkanRenderer final : public Renderer {
 public:
     ~VulkanRenderer() override;
@@ -95,12 +100,11 @@ public:
                                   std::vector<const char*>* enabled) override;
     bool Initialize(XrInstance instance, XrSystemId systemId) override;
     const void* SessionBinding() const override { return &binding_; }
-    bool EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) override;
-    void DestroySwapchains() override;
-    bool Render(const EyeView (&eyes)[2], const SceneState& scene,
-                XrCompositionLayerProjectionView (&views)[2]) override;
+    std::unique_ptr<RenderTarget> CreateTarget() override;
 
 private:
+    friend class VulkanTarget;
+
     bool CreateDevice(XrInstance instance, XrSystemId systemId);
     bool CreateResources();
     bool CreateBuffer(VkBufferUsageFlags usage, VkDeviceSize size, const void* data, Buffer* out);
@@ -125,22 +129,40 @@ private:
     XrGraphicsBindingVulkan2KHR binding_{XR_TYPE_GRAPHICS_BINDING_VULKAN2_KHR};
 
     VkCommandPool commandPool_ = VK_NULL_HANDLE;
-    VkCommandBuffer commandBuffer_ = VK_NULL_HANDLE;
-    VkFence fence_ = VK_NULL_HANDLE;
 
-    Buffer cubeVertices_, cubeIndices_, lineVertices_, uniforms_;
+    Buffer cubeVertices_, cubeIndices_, lineVertices_;
     uint32_t cubeIndexCount_ = 0;
     uint32_t lineVertexCount_ = 0;
 
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
-    VkDescriptorSet descriptorSet_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkRenderPass renderPass_ = VK_NULL_HANDLE;
     VkPipeline litPipeline_ = VK_NULL_HANDLE;
     VkPipeline linePipeline_ = VK_NULL_HANDLE;
     VkFormat pipelineColorFormat_ = VK_FORMAT_UNDEFINED;
     VkFormat pipelineDepthFormat_ = VK_FORMAT_UNDEFINED;
+};
+
+// The swapchains, command buffer, fence and uniforms of one container. Geometry, pipelines and the
+// device come from the renderer, which outlives every target.
+class VulkanTarget final : public RenderTarget {
+public:
+    explicit VulkanTarget(VulkanRenderer& renderer) : r_(renderer) {}
+    ~VulkanTarget() override;
+
+    bool Create();
+    bool EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) override;
+    void DestroySwapchains() override;
+    bool Render(const EyeView (&eyes)[2], const SceneState& scene,
+                XrCompositionLayerProjectionView (&views)[2]) override;
+
+private:
+    VulkanRenderer& r_;
+    VkCommandBuffer commandBuffer_ = VK_NULL_HANDLE;
+    VkFence fence_ = VK_NULL_HANDLE;
+    Buffer uniforms_;
+    VkDescriptorSet descriptorSet_ = VK_NULL_HANDLE;
 
     SwapchainImages color_, depth_;
     // One framebuffer per (color image, depth image) pair: the two swapchains are acquired
@@ -155,17 +177,15 @@ private:
 };
 
 VulkanRenderer::~VulkanRenderer() {
-    DestroySwapchains();
     if (device_ != VK_NULL_HANDLE) {
         vkDeviceWaitIdle(device_);
         DestroyRenderPassAndPipelines();
         if (pipelineLayout_ != VK_NULL_HANDLE) vkDestroyPipelineLayout(device_, pipelineLayout_, nullptr);
         if (descriptorPool_ != VK_NULL_HANDLE) vkDestroyDescriptorPool(device_, descriptorPool_, nullptr);
         if (setLayout_ != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device_, setLayout_, nullptr);
-        for (Buffer* buffer : {&cubeVertices_, &cubeIndices_, &lineVertices_, &uniforms_}) {
+        for (Buffer* buffer : {&cubeVertices_, &cubeIndices_, &lineVertices_}) {
             DestroyBuffer(buffer);
         }
-        if (fence_ != VK_NULL_HANDLE) vkDestroyFence(device_, fence_, nullptr);
         if (commandPool_ != VK_NULL_HANDLE) vkDestroyCommandPool(device_, commandPool_, nullptr);
         vkDestroyDevice(device_, nullptr);
     }
@@ -322,14 +342,6 @@ bool VulkanRenderer::CreateResources() {
     poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     poolInfo.queueFamilyIndex = queueFamily_;
     VK_CHECK(vkCreateCommandPool(device_, &poolInfo, nullptr, &commandPool_));
-    VkCommandBufferAllocateInfo cmdInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
-    cmdInfo.commandPool = commandPool_;
-    cmdInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-    cmdInfo.commandBufferCount = 1;
-    VK_CHECK(vkAllocateCommandBuffers(device_, &cmdInfo, &commandBuffer_));
-    VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
-    fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
-    VK_CHECK(vkCreateFence(device_, &fenceInfo, nullptr, &fence_));
 
     std::vector<Vertex> vertices;
     std::vector<uint16_t> indices;
@@ -342,13 +354,12 @@ bool VulkanRenderer::CreateResources() {
         !CreateBuffer(VK_BUFFER_USAGE_INDEX_BUFFER_BIT, indices.size() * sizeof(uint16_t),
                       indices.data(), &cubeIndices_) ||
         !CreateBuffer(VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, lines.size() * sizeof(Vertex),
-                      lines.data(), &lineVertices_) ||
-        !CreateBuffer(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, kUniformBufferSize, nullptr,
-                      &uniforms_)) {
+                      lines.data(), &lineVertices_)) {
         return false;
     }
 
-    // Same binding model as the WebGPU backend: one uniform buffer, one dynamic offset per draw.
+    // Same binding model as the WebGPU backend: one uniform buffer per target, one dynamic offset
+    // per draw.
     VkDescriptorSetLayoutBinding layoutBinding{};
     layoutBinding.binding = 0;
     layoutBinding.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
@@ -359,25 +370,13 @@ bool VulkanRenderer::CreateResources() {
     layoutInfo.pBindings = &layoutBinding;
     VK_CHECK(vkCreateDescriptorSetLayout(device_, &layoutInfo, nullptr, &setLayout_));
 
-    VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, 1};
+    VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kMaxTargets};
     VkDescriptorPoolCreateInfo descriptorPoolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
-    descriptorPoolInfo.maxSets = 1;
+    descriptorPoolInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
+    descriptorPoolInfo.maxSets = kMaxTargets;
     descriptorPoolInfo.poolSizeCount = 1;
     descriptorPoolInfo.pPoolSizes = &poolSize;
     VK_CHECK(vkCreateDescriptorPool(device_, &descriptorPoolInfo, nullptr, &descriptorPool_));
-    VkDescriptorSetAllocateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
-    setInfo.descriptorPool = descriptorPool_;
-    setInfo.descriptorSetCount = 1;
-    setInfo.pSetLayouts = &setLayout_;
-    VK_CHECK(vkAllocateDescriptorSets(device_, &setInfo, &descriptorSet_));
-    VkDescriptorBufferInfo bufferInfo{uniforms_.buffer, 0, sizeof(Uniforms)};
-    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    write.dstSet = descriptorSet_;
-    write.dstBinding = 0;
-    write.descriptorCount = 1;
-    write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
-    write.pBufferInfo = &bufferInfo;
-    vkUpdateDescriptorSets(device_, 1, &write, 0, nullptr);
 
     VkPipelineLayoutCreateInfo pipelineLayoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pipelineLayoutInfo.setLayoutCount = 1;
@@ -583,7 +582,55 @@ void VulkanRenderer::DestroySwapchain(SwapchainImages* swapchain) {
     *swapchain = {};
 }
 
-bool VulkanRenderer::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) {
+std::unique_ptr<RenderTarget> VulkanRenderer::CreateTarget() {
+    auto target = std::make_unique<VulkanTarget>(*this);
+    if (!target->Create()) return nullptr;
+    return target;
+}
+
+bool VulkanTarget::Create() {
+    VkCommandBufferAllocateInfo cmdInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    cmdInfo.commandPool = r_.commandPool_;
+    cmdInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    cmdInfo.commandBufferCount = 1;
+    VK_CHECK(vkAllocateCommandBuffers(r_.device_, &cmdInfo, &commandBuffer_));
+    VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+    fenceInfo.flags = VK_FENCE_CREATE_SIGNALED_BIT;
+    VK_CHECK(vkCreateFence(r_.device_, &fenceInfo, nullptr, &fence_));
+    if (!r_.CreateBuffer(VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, kUniformBufferSize, nullptr,
+                         &uniforms_)) {
+        return false;
+    }
+
+    VkDescriptorSetAllocateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    setInfo.descriptorPool = r_.descriptorPool_;
+    setInfo.descriptorSetCount = 1;
+    setInfo.pSetLayouts = &r_.setLayout_;
+    VK_CHECK(vkAllocateDescriptorSets(r_.device_, &setInfo, &descriptorSet_));
+    VkDescriptorBufferInfo bufferInfo{uniforms_.buffer, 0, sizeof(Uniforms)};
+    VkWriteDescriptorSet write{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    write.dstSet = descriptorSet_;
+    write.dstBinding = 0;
+    write.descriptorCount = 1;
+    write.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC;
+    write.pBufferInfo = &bufferInfo;
+    vkUpdateDescriptorSets(r_.device_, 1, &write, 0, nullptr);
+    return true;
+}
+
+VulkanTarget::~VulkanTarget() {
+    DestroySwapchains();  // Also waits for the device to be idle.
+    if (descriptorSet_ != VK_NULL_HANDLE) {
+        vkFreeDescriptorSets(r_.device_, r_.descriptorPool_, 1, &descriptorSet_);
+    }
+    r_.DestroyBuffer(&uniforms_);
+    if (fence_ != VK_NULL_HANDLE) vkDestroyFence(r_.device_, fence_, nullptr);
+    if (commandBuffer_ != VK_NULL_HANDLE) {
+        vkFreeCommandBuffers(r_.device_, r_.commandPool_, 1, &commandBuffer_);
+    }
+}
+
+bool VulkanTarget::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) {
     if (color_.swapchain != XR_NULL_HANDLE && eyeWidth == eyeWidth_ && eyeHeight == eyeHeight_) {
         return true;
     }
@@ -598,17 +645,18 @@ bool VulkanRenderer::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint
 
     // UNORM first, to match the colors of the WebGPU surface path.
     const uint32_t width = eyeWidth * 2;  // Both eyes side by side, as in the WebGPU backend.
-    if (!CreateSwapchain(session, formats,
-                         {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_B8G8R8A8_UNORM,
-                          VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_B8G8R8A8_SRGB},
-                         XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT, width,
-                         eyeHeight, &color_) ||
-        !CreateSwapchain(session, formats,
-                         {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D24_UNORM_S8_UINT,
-                          VK_FORMAT_X8_D24_UNORM_PACK32, VK_FORMAT_D16_UNORM},
-                         XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT,
-                         width, eyeHeight, &depth_) ||
-        !CreateRenderPassAndPipelines(color_.format, depth_.format)) {
+    if (!r_.CreateSwapchain(session, formats,
+                            {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_B8G8R8A8_UNORM,
+                             VK_FORMAT_R8G8B8A8_SRGB, VK_FORMAT_B8G8R8A8_SRGB},
+                            XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT,
+                            width, eyeHeight, &color_) ||
+        !r_.CreateSwapchain(session, formats,
+                            {VK_FORMAT_D32_SFLOAT, VK_FORMAT_D24_UNORM_S8_UINT,
+                             VK_FORMAT_X8_D24_UNORM_PACK32, VK_FORMAT_D16_UNORM},
+                            XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT,
+                            VK_IMAGE_ASPECT_DEPTH_BIT, width, eyeHeight, &depth_) ||
+        // Shared by all targets; only rebuilt if the runtime picks other formats.
+        !r_.CreateRenderPassAndPipelines(color_.format, depth_.format)) {
         DestroySwapchains();
         return false;
     }
@@ -617,14 +665,14 @@ bool VulkanRenderer::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint
         for (VkImageView depthView : depth_.views) {
             const VkImageView attachments[] = {colorView, depthView};
             VkFramebufferCreateInfo info{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
-            info.renderPass = renderPass_;
+            info.renderPass = r_.renderPass_;
             info.attachmentCount = 2;
             info.pAttachments = attachments;
             info.width = width;
             info.height = eyeHeight;
             info.layers = 1;
             VkFramebuffer framebuffer = VK_NULL_HANDLE;
-            VK_CHECK(vkCreateFramebuffer(device_, &info, nullptr, &framebuffer));
+            VK_CHECK(vkCreateFramebuffer(r_.device_, &info, nullptr, &framebuffer));
             framebuffers_.push_back(framebuffer);
         }
     }
@@ -639,24 +687,24 @@ bool VulkanRenderer::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint
     return true;
 }
 
-void VulkanRenderer::DestroySwapchains() {
-    if (device_ == VK_NULL_HANDLE) return;
-    vkDeviceWaitIdle(device_);
+void VulkanTarget::DestroySwapchains() {
+    if (r_.device_ == VK_NULL_HANDLE) return;
+    vkDeviceWaitIdle(r_.device_);
     for (VkFramebuffer framebuffer : framebuffers_) {
-        vkDestroyFramebuffer(device_, framebuffer, nullptr);
+        vkDestroyFramebuffer(r_.device_, framebuffer, nullptr);
     }
     framebuffers_.clear();
-    DestroySwapchain(&color_);
-    DestroySwapchain(&depth_);
+    r_.DestroySwapchain(&color_);
+    r_.DestroySwapchain(&depth_);
     eyeWidth_ = eyeHeight_ = 0;
 }
 
-bool VulkanRenderer::Render(const EyeView (&eyes)[2], const SceneState& scene,
-                            XrCompositionLayerProjectionView (&views)[2]) {
+bool VulkanTarget::Render(const EyeView (&eyes)[2], const SceneState& scene,
+                          XrCompositionLayerProjectionView (&views)[2]) {
     if (color_.swapchain == XR_NULL_HANDLE) return false;
 
-    // The previous frame must be done before its uniforms and command buffer are reused.
-    vkWaitForFences(device_, 1, &fence_, VK_TRUE, UINT64_MAX);
+    // This target's previous frame must be done before its uniforms and command buffer are reused.
+    vkWaitForFences(r_.device_, 1, &fence_, VK_TRUE, UINT64_MAX);
 
     uint32_t colorIndex = 0, depthIndex = 0;
     XrSwapchainImageAcquireInfo acquireInfo{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
@@ -678,7 +726,7 @@ bool VulkanRenderer::Render(const EyeView (&eyes)[2], const SceneState& scene,
     clears[0].color = {{0.0f, 0.0f, 0.0f, 0.0f}};  // Transparent around the content.
     clears[1].depthStencil = {1.0f, 0};            // Far plane where nothing is drawn.
     VkRenderPassBeginInfo passInfo{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
-    passInfo.renderPass = renderPass_;
+    passInfo.renderPass = r_.renderPass_;
     passInfo.framebuffer = framebuffers_[colorIndex * depth_.views.size() + depthIndex];
     passInfo.renderArea = {{0, 0}, {eyeWidth_ * 2, eyeHeight_}};
     passInfo.clearValueCount = 2;
@@ -701,32 +749,32 @@ bool VulkanRenderer::Render(const EyeView (&eyes)[2], const SceneState& scene,
         auto bind = [&](DrawSlot slot) {
             const uint32_t offset = UniformOffset(eye, slot);
             vkCmdBindDescriptorSets(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS,
-                                    pipelineLayout_, 0, 1, &descriptorSet_, 1, &offset);
+                                    r_.pipelineLayout_, 0, 1, &descriptorSet_, 1, &offset);
         };
-        vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, litPipeline_);
-        vkCmdBindVertexBuffers(commandBuffer_, 0, 1, &cubeVertices_.buffer, &zero);
-        vkCmdBindIndexBuffer(commandBuffer_, cubeIndices_.buffer, 0, VK_INDEX_TYPE_UINT16);
+        vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, r_.litPipeline_);
+        vkCmdBindVertexBuffers(commandBuffer_, 0, 1, &r_.cubeVertices_.buffer, &zero);
+        vkCmdBindIndexBuffer(commandBuffer_, r_.cubeIndices_.buffer, 0, VK_INDEX_TYPE_UINT16);
         bind(kSlotCube);
-        vkCmdDrawIndexed(commandBuffer_, cubeIndexCount_, 1, 0, 0, 0);
+        vkCmdDrawIndexed(commandBuffer_, r_.cubeIndexCount_, 1, 0, 0, 0);
         bind(kSlotToggle);
-        vkCmdDrawIndexed(commandBuffer_, cubeIndexCount_, 1, 0, 0, 0);
+        vkCmdDrawIndexed(commandBuffer_, r_.cubeIndexCount_, 1, 0, 0, 0);
 
         if (scene.showBounds) {
-            vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, linePipeline_);
-            vkCmdBindVertexBuffers(commandBuffer_, 0, 1, &lineVertices_.buffer, &zero);
+            vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, r_.linePipeline_);
+            vkCmdBindVertexBuffers(commandBuffer_, 0, 1, &r_.lineVertices_.buffer, &zero);
             bind(kSlotBounds);
-            vkCmdDraw(commandBuffer_, lineVertexCount_, 1, 0, 0);
+            vkCmdDraw(commandBuffer_, r_.lineVertexCount_, 1, 0, 0);
         }
     }
     vkCmdEndRenderPass(commandBuffer_);
     vkEndCommandBuffer(commandBuffer_);
 
-    vkResetFences(device_, 1, &fence_);
+    vkResetFences(r_.device_, 1, &fence_);
     VkSubmitInfo submitInfo{VK_STRUCTURE_TYPE_SUBMIT_INFO};
     submitInfo.commandBufferCount = 1;
     submitInfo.pCommandBuffers = &commandBuffer_;
     // Same queue as the binding: the runtime's reads are ordered after this submission.
-    VK_CHECK(vkQueueSubmit(queue_, 1, &submitInfo, fence_));
+    VK_CHECK(vkQueueSubmit(r_.queue_, 1, &submitInfo, fence_));
 
     XrSwapchainImageReleaseInfo releaseInfo{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
     XR_CHECK(xrReleaseSwapchainImage(color_.swapchain, &releaseInfo));
@@ -739,7 +787,7 @@ bool VulkanRenderer::Render(const EyeView (&eyes)[2], const SceneState& scene,
         views[eye].subImage.swapchain = color_.swapchain;
         views[eye].subImage.imageRect = rect;
         views[eye].subImage.imageArrayIndex = 0;
-        if (layerDepthEnabled_) {
+        if (r_.layerDepthEnabled_) {
             XrCompositionLayerDepthInfoKHR& depth = depthInfos_[eye];
             depth = {XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR};
             depth.subImage.swapchain = depth_.swapchain;
@@ -752,9 +800,9 @@ bool VulkanRenderer::Render(const EyeView (&eyes)[2], const SceneState& scene,
             views[eye].next = &depth;
         }
     }
-    if (layerDepthEnabled_ && !loggedDepth_) {
+    if (r_.layerDepthEnabled_ && !r_.loggedDepth_) {
         LOGI("Vulkan: submitting layer depth (near %.2f, far %.0f)", kNearZ, kFarZ);
-        loggedDepth_ = true;
+        r_.loggedDepth_ = true;
     }
     return true;
 }

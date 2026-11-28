@@ -52,7 +52,7 @@ void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices) {
 
 std::vector<Vertex> BuildBoxEdges() {
     std::vector<Vertex> lines;
-    const float color[3] = {0.3f, 0.9f, 1.0f};
+    const float color[3] = {1.0f, 1.0f, 1.0f};  // Tinted by the container's accent colour.
     auto corner = [](int i) {
         return std::array<float, 3>{i & 1 ? 1.f : -1.f, i & 2 ? 1.f : -1.f, i & 4 ? 1.f : -1.f};
     };
@@ -104,6 +104,7 @@ SceneState BuildScene(const SceneInput& in) {
     scene.toggleCubeModel.m[12] = in.toggleCenter.x;
     scene.toggleCubeModel.m[13] = in.toggleCenter.y;
     scene.toggleCubeModel.m[14] = in.toggleCenter.z;
+    std::memcpy(scene.accent, in.accent, sizeof(scene.accent));
     return scene;
 }
 
@@ -111,7 +112,9 @@ void PackUniforms(const EyeView (&eyes)[2], const SceneState& scene, uint8_t* ou
     std::memset(out, 0, kUniformBufferSize);
     const float brightness = scene.highlight ? 1.25f : 1.0f;
     const float sceneTint[4] = {brightness, brightness, brightness, scene.immersive ? 1.0f : 0.0f};
-    const float white[4] = {1.0f, 1.0f, 1.0f, 2.0f};
+    const float* a = scene.accent;
+    const float boundsTint[4] = {a[0] * brightness, a[1] * brightness, a[2] * brightness, 0.0f};
+    const float toggleTint[4] = {a[0], a[1], a[2], 2.0f};  // w = 2: white base, times the accent.
     const Mat4 boundsModel =
             Mat4::Scale(scene.boundsHalf[0], scene.boundsHalf[1], scene.boundsHalf[2]);
 
@@ -124,7 +127,7 @@ void PackUniforms(const EyeView (&eyes)[2], const SceneState& scene, uint8_t* ou
     };
     for (uint32_t eye = 0; eye < 2; ++eye) {
         write(eye, kSlotCube, scene.cubeModel, sceneTint);
-        write(eye, kSlotBounds, boundsModel, sceneTint);
-        write(eye, kSlotToggle, scene.toggleCubeModel, white);
+        write(eye, kSlotBounds, boundsModel, boundsTint);
+        write(eye, kSlotToggle, scene.toggleCubeModel, toggleTint);
     }
 }

@@ -62,12 +62,15 @@ struct SceneInput {
     XrVector3f toggleCenter;
     float toggleHalfExtent;
     bool toggleHovered;
+    // Identifies the container: colours the bounds wireframe and the toggle cube.
+    float accent[3];
 };
 
 struct SceneState {
     Mat4 cubeModel;
-    // The white, non-rotating cube that toggles the bounds mode when picked.
+    // The non-rotating cube, in the accent colour, that toggles the bounds mode when picked.
     Mat4 toggleCubeModel;
+    float accent[3];
     // Half extents of the container bounds; the wireframe is drawn only when showBounds is set.
     float boundsHalf[3];
     bool showBounds;

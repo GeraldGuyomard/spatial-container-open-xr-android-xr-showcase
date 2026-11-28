@@ -25,12 +25,31 @@
 
 #include "scene.h"
 
-// A graphics backend for the spatial container. XrApp owns the OpenXR instance, session and
-// container; the backend owns the GPU device, the graphics binding and the swapchains.
+// Per-container rendering resources: the swapchains of one spatial container and what is needed to
+// draw into them (uniforms, command buffer...). Every container submits its own layer in the same
+// frame, so containers can't share swapchains. Created by Renderer::CreateTarget; destroyed before
+// the session and before its Renderer.
+class RenderTarget {
+public:
+    virtual ~RenderTarget() = default;
+
+    // (Re)creates the swapchains for both eyes side by side, eyeWidth x eyeHeight each.
+    virtual bool EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) = 0;
+    virtual void DestroySwapchains() = 0;
+
+    // Renders the scene and fills each view's subImage (and, if supported, chains layer depth info
+    // owned by the target). Returns false if nothing should be submitted this frame.
+    virtual bool Render(const EyeView (&eyes)[2], const SceneState& scene,
+                        XrCompositionLayerProjectionView (&views)[2]) = 0;
+};
+
+// A graphics backend for the spatial containers. XrApp owns the OpenXR instance, session and
+// containers; the backend owns the GPU device, the graphics binding, the pipelines and the shared
+// geometry, and creates one RenderTarget per container.
 //
 // Call order: SelectInstanceExtensions -> (xrCreateInstance) -> Initialize -> SessionBinding ->
-// (xrCreateSession) -> per frame: EnsureSwapchains + Render -> DestroySwapchains (before the
-// session is destroyed) -> destructor (after the session is destroyed).
+// (xrCreateSession) -> CreateTarget per container -> per frame and container: EnsureSwapchains +
+// Render -> targets destroyed (before the session) -> destructor (after the session).
 class Renderer {
 public:
     enum class Backend { kWebGpu = 0, kVulkan = 1 };
@@ -50,14 +69,8 @@ public:
     // Graphics binding structure to chain into XrSessionCreateInfo (valid after Initialize).
     virtual const void* SessionBinding() const = 0;
 
-    // (Re)creates the swapchains for both eyes side by side, eyeWidth x eyeHeight each.
-    virtual bool EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) = 0;
-    virtual void DestroySwapchains() = 0;
-
-    // Renders the scene and fills each view's subImage (and, if supported, chains layer depth info
-    // owned by the renderer). Returns false if nothing should be submitted this frame.
-    virtual bool Render(const EyeView (&eyes)[2], const SceneState& scene,
-                        XrCompositionLayerProjectionView (&views)[2]) = 0;
+    // Resources for one more container (valid after Initialize). Null on failure.
+    virtual std::unique_ptr<RenderTarget> CreateTarget() = 0;
 };
 
 std::unique_ptr<Renderer> CreateWebGpuRenderer(JavaVM* vm);  // webgpu_renderer.cpp

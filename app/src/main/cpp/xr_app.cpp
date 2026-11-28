@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <utility>
 
@@ -37,6 +38,11 @@
 namespace {
 
 constexpr XrExtent3Df kSuggestedBounds = {0.6f, 0.6f, 0.6f};
+
+// Accent colour per container (wireframe and toggle cube), so overlapping containers can be told
+// apart: 1 = cyan, 2 = magenta, then more if kContainerCount grows.
+constexpr float kAccents[][3] = {
+        {0.30f, 0.90f, 1.00f}, {1.00f, 0.35f, 0.80f}, {1.00f, 0.85f, 0.25f}, {0.45f, 1.00f, 0.45f}};
 
 template <typename T>
 bool LoadFunction(XrInstance instance, const char* name, T* function) {
@@ -57,18 +63,12 @@ bool HasExtension(const std::vector<XrExtensionProperties>& extensions, const ch
 }  // namespace
 
 XrApp::~XrApp() {
-    if (renderer_) renderer_->DestroySwapchains();
+    for (auto& container : containers_) DestroyContainer(*container);
+    containers_.clear();
     for (XrSpace space : aimSpaces_) {
         if (space != XR_NULL_HANDLE) xrDestroySpace(space);
     }
     if (actionSet_ != XR_NULL_HANDLE) xrDestroyActionSet(actionSet_);
-    if (containerRendering_ && xrEndSpatialContainerRenderingEXT_) {
-        XrSpatialContainerEndInfoEXT endInfo{XR_TYPE_SPATIAL_CONTAINER_END_INFO_EXT};
-        endInfo.spatialContainer = container_;
-        xrEndSpatialContainerRenderingEXT_(session_, &endInfo);
-    }
-    if (containerSpace_ != XR_NULL_HANDLE) xrDestroySpace(containerSpace_);
-    if (container_ != XR_NULL_HANDLE) xrDestroySpatialContainerEXT_(container_);
     if (session_ != XR_NULL_HANDLE) xrDestroySession(session_);
     renderer_.reset();  // GPU device after the session that used it.
     if (instance_ != XR_NULL_HANDLE) xrDestroyInstance(instance_);
@@ -81,8 +81,24 @@ bool XrApp::Initialize() {
     renderer_ = CreateRenderer(backend_, vm_);
     LOGI("Renderer: %s", renderer_->Name());
 
-    return CreateInstance() && InitializeSystem() && renderer_->Initialize(instance_, systemId_) &&
-           CreateSession() && CreateContainer();
+    if (!CreateInstance() || !InitializeSystem() || !renderer_->Initialize(instance_, systemId_) ||
+        !CreateSession()) {
+        return false;
+    }
+    // Every container runs the same code; only its id and accent colour differ.
+    for (int i = 0; i < kContainerCount; ++i) {
+        auto container = std::make_unique<Container>();
+        container->id = i + 1;
+        std::memcpy(container->accent, kAccents[i % std::size(kAccents)], sizeof(container->accent));
+        container->boundsMode = initialBoundsMode_;
+        container->target = renderer_->CreateTarget();
+        if (!container->target || !CreateContainer(*container)) {
+            DestroyContainer(*container);
+            return false;
+        }
+        containers_.push_back(std::move(container));
+    }
+    return true;
 }
 
 bool XrApp::CreateInstance() {
@@ -165,7 +181,7 @@ bool XrApp::InitializeSystem() {
          containerProperties.maxSpatialContainerCount, containerProperties.supportsBounded,
          containerProperties.supportsImmersive);
     if (!containerProperties.supportsBounded) {
-        boundsMode_ = XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT;
+        initialBoundsMode_ = XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT;
     }
 
     uint32_t count = 0;
@@ -285,41 +301,70 @@ void XrApp::CreateActions() {
     xrAttachSessionActionSets(session_, &attachInfo);
 }
 
-bool XrApp::CreateContainer() {
+bool XrApp::CreateContainer(Container& container) {
     XrSpatialContainerCreateInfoEXT createInfo{XR_TYPE_SPATIAL_CONTAINER_CREATE_INFO_EXT};
     createInfo.graphicsPresentation = XR_SPATIAL_CONTAINER_GRAPHICS_PRESENTATION_SELF_RENDERING_EXT;
     createInfo.suggestedBounds = kSuggestedBounds;
-    XR_CHECK(xrCreateSpatialContainerEXT_(session_, &createInfo, &container_));
+    XR_CHECK(xrCreateSpatialContainerEXT_(session_, &createInfo, &container.handle));
 
     XrSpatialContainerSpaceCreateInfoEXT spaceInfo{XR_TYPE_SPATIAL_CONTAINER_SPACE_CREATE_INFO_EXT};
-    spaceInfo.spatialContainer = container_;
-    XR_CHECK(xrCreateSpatialContainerSpaceEXT_(session_, &spaceInfo, &containerSpace_));
+    spaceInfo.spatialContainer = container.handle;
+    XR_CHECK(xrCreateSpatialContainerSpaceEXT_(session_, &spaceInfo, &container.space));
 
     // The bounds mode must be set before the container is made visible.
-    RequestBoundsMode(boundsMode_);
+    RequestBoundsMode(container, container.boundsMode);
     XrSpatialContainerVisibleRequestInfoEXT visibleInfo{
             XR_TYPE_SPATIAL_CONTAINER_VISIBLE_REQUEST_INFO_EXT};
     visibleInfo.visible = XR_TRUE;
-    XR_CHECK(xrRequestSpatialContainerVisibleEXT_(container_, &visibleInfo));
+    XR_CHECK(xrRequestSpatialContainerVisibleEXT_(container.handle, &visibleInfo));
 
     XrSpatialContainerBoundsGetInfoEXT boundsInfo{XR_TYPE_SPATIAL_CONTAINER_BOUNDS_GET_INFO_EXT};
     XrSpatialContainerBoundsEXT bounds{XR_TYPE_SPATIAL_CONTAINER_BOUNDS_EXT};
-    if (XR_SUCCEEDED(xrGetSpatialContainerBoundsEXT_(container_, &boundsInfo, &bounds))) {
-        bounds_ = bounds.bounds;
-        infiniteBounds_ = bounds.infiniteBounds;
+    if (XR_SUCCEEDED(xrGetSpatialContainerBoundsEXT_(container.handle, &boundsInfo, &bounds))) {
+        container.bounds = bounds.bounds;
+        container.infiniteBounds = bounds.infiniteBounds;
     }
-    LOGI("Container created: %.2f x %.2f x %.2f m, infinite %d", bounds_.width, bounds_.height,
-         bounds_.depth, infiniteBounds_);
+    LOGI("[C%d] Container created: %.2f x %.2f x %.2f m, infinite %d", container.id,
+         container.bounds.width, container.bounds.height, container.bounds.depth,
+         container.infiniteBounds);
     return true;
 }
 
-void XrApp::RequestBoundsMode(XrSpatialContainerBoundsModeEXT mode) {
+void XrApp::DestroyContainer(Container& container) {
+    if (container.target) container.target->DestroySwapchains();
+    if (container.rendering && xrEndSpatialContainerRenderingEXT_) {
+        XrSpatialContainerEndInfoEXT endInfo{XR_TYPE_SPATIAL_CONTAINER_END_INFO_EXT};
+        endInfo.spatialContainer = container.handle;
+        xrEndSpatialContainerRenderingEXT_(session_, &endInfo);
+        container.rendering = false;
+    }
+    if (container.space != XR_NULL_HANDLE) xrDestroySpace(container.space);
+    container.space = XR_NULL_HANDLE;
+    if (container.handle != XR_NULL_HANDLE) xrDestroySpatialContainerEXT_(container.handle);
+    container.handle = XR_NULL_HANDLE;
+    container.target.reset();  // Before the session and the renderer.
+}
+
+XrApp::Container* XrApp::FindContainer(XrSpatialContainerEXT handle) {
+    for (auto& container : containers_) {
+        if (container->handle == handle) return container.get();
+    }
+    return nullptr;
+}
+
+void XrApp::RequestBoundsMode(Container& container, XrSpatialContainerBoundsModeEXT mode) {
     XrSpatialContainerBoundsModeRequestInfoEXT info{
             XR_TYPE_SPATIAL_CONTAINER_BOUNDS_MODE_REQUEST_INFO_EXT};
     info.boundsMode = mode;
-    const XrResult result = xrRequestSpatialContainerBoundsModeEXT_(container_, &info);
-    LOGI("Requested bounds mode %s: %d",
+    const XrResult result = xrRequestSpatialContainerBoundsModeEXT_(container.handle, &info);
+    LOGI("[C%d] Requested bounds mode %s: %d", container.id,
          mode == XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT ? "immersive" : "bounded", result);
+}
+
+void XrApp::ToggleBoundsMode(Container& container) {
+    RequestBoundsMode(container, container.Immersive()
+                                         ? XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT
+                                         : XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT);
 }
 
 void XrApp::PollEvents(bool* exitRequested) {
@@ -353,76 +398,100 @@ void XrApp::PollEvents(bool* exitRequested) {
             case XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING:
                 *exitRequested = true;
                 break;
-            case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_VISIBLE_CHANGED_EXT: {
-                const auto& changed =
-                        *reinterpret_cast<XrEventDataSpatialContainerVisibleChangedEXT*>(&event);
-                containerVisible_ = changed.visible == XR_TRUE;
-                LOGI("Container visible: %d", containerVisible_);
-                break;
-            }
-            case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_INTERACTABLE_CHANGED_EXT: {
-                const auto& changed =
-                        *reinterpret_cast<XrEventDataSpatialContainerInteractableChangedEXT*>(&event);
-                containerInteractable_ = changed.interactable == XR_TRUE;
-                LOGI("Container interactable: %d", containerInteractable_);
-                break;
-            }
-            case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_BOUNDS_CHANGED_EXT: {
-                const auto& changed =
-                        *reinterpret_cast<XrEventDataSpatialContainerBoundsChangedEXT*>(&event);
-                bounds_ = changed.bounds;
-                infiniteBounds_ = changed.infiniteBounds == XR_TRUE;
-                boundsMode_ = changed.boundsMode;
-                immersive_ = boundsMode_ == XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT;
-                // The runtime repeats this event while the container moves; log real changes only.
-                constexpr float kLogEpsilon = 0.005f;  // 5 mm
-                if (boundsMode_ != lastLoggedBoundsMode_ || infiniteBounds_ != lastLoggedInfinite_ ||
-                    std::fabs(bounds_.width - lastLoggedBounds_.width) > kLogEpsilon ||
-                    std::fabs(bounds_.height - lastLoggedBounds_.height) > kLogEpsilon ||
-                    std::fabs(bounds_.depth - lastLoggedBounds_.depth) > kLogEpsilon) {
-                    LOGI("Bounds changed: mode %d, %.2f x %.2f x %.2f m, infinite %d", boundsMode_,
-                         bounds_.width, bounds_.height, bounds_.depth, infiniteBounds_);
-                    lastLoggedBounds_ = bounds_;
-                    lastLoggedBoundsMode_ = boundsMode_;
-                    lastLoggedInfinite_ = infiniteBounds_;
-                }
-                break;
-            }
-            case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_VISIBLE_REQUEST_DENIED_EXT:
-                LOGI("Visibility request denied");
-                break;
-            case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_BOUNDS_MODE_REQUEST_DENIED_EXT:
-                LOGI("Bounds mode request denied");
-                break;
-            case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_CLOSED_EXT:
-                LOGI("Container closed by the user");
-                containerVisible_ = false;
-                containerClosed_ = true;
-                break;
             default:
+                HandleContainerEvent(event);
                 break;
         }
         event = {XR_TYPE_EVENT_DATA_BUFFER};
     }
 }
 
-XrVector3f XrApp::ToggleCubeCenter() const {
+void XrApp::HandleContainerEvent(const XrEventDataBuffer& event) {
+    switch (event.type) {
+        case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_VISIBLE_CHANGED_EXT:
+        case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_INTERACTABLE_CHANGED_EXT:
+        case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_BOUNDS_CHANGED_EXT:
+        case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_VISIBLE_REQUEST_DENIED_EXT:
+        case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_BOUNDS_MODE_REQUEST_DENIED_EXT:
+        case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_CLOSED_EXT:
+            break;
+        default:
+            return;
+    }
+    // Every container event starts with type, next, spatialContainer.
+    const XrSpatialContainerEXT handle =
+            reinterpret_cast<const XrEventDataSpatialContainerClosedEXT*>(&event)->spatialContainer;
+    Container* found = FindContainer(handle);
+    if (found == nullptr) return;
+    Container& c = *found;
+
+    switch (event.type) {
+        case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_VISIBLE_CHANGED_EXT:
+            c.visible = reinterpret_cast<const XrEventDataSpatialContainerVisibleChangedEXT*>(&event)
+                                ->visible == XR_TRUE;
+            LOGI("[C%d] Container visible: %d", c.id, c.visible);
+            break;
+        case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_INTERACTABLE_CHANGED_EXT:
+            c.interactable =
+                    reinterpret_cast<const XrEventDataSpatialContainerInteractableChangedEXT*>(&event)
+                            ->interactable == XR_TRUE;
+            LOGI("[C%d] Container interactable: %d", c.id, c.interactable);
+            break;
+        case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_BOUNDS_CHANGED_EXT: {
+            const auto& changed =
+                    *reinterpret_cast<const XrEventDataSpatialContainerBoundsChangedEXT*>(&event);
+            c.bounds = changed.bounds;
+            c.infiniteBounds = changed.infiniteBounds == XR_TRUE;
+            c.boundsMode = changed.boundsMode;
+            if (&c == containers_.front().get()) immersive_ = c.Immersive();
+            // The runtime repeats this event while the container moves; log real changes only.
+            constexpr float kLogEpsilon = 0.005f;  // 5 mm
+            if (c.boundsMode != c.lastLoggedBoundsMode || c.infiniteBounds != c.lastLoggedInfinite ||
+                std::fabs(c.bounds.width - c.lastLoggedBounds.width) > kLogEpsilon ||
+                std::fabs(c.bounds.height - c.lastLoggedBounds.height) > kLogEpsilon ||
+                std::fabs(c.bounds.depth - c.lastLoggedBounds.depth) > kLogEpsilon) {
+                LOGI("[C%d] Bounds changed: mode %d, %.2f x %.2f x %.2f m, infinite %d", c.id,
+                     c.boundsMode, c.bounds.width, c.bounds.height, c.bounds.depth,
+                     c.infiniteBounds);
+                c.lastLoggedBounds = c.bounds;
+                c.lastLoggedBoundsMode = c.boundsMode;
+                c.lastLoggedInfinite = c.infiniteBounds;
+            }
+            break;
+        }
+        case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_VISIBLE_REQUEST_DENIED_EXT:
+            LOGI("[C%d] Visibility request denied", c.id);
+            break;
+        case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_BOUNDS_MODE_REQUEST_DENIED_EXT:
+            LOGI("[C%d] Bounds mode request denied", c.id);
+            break;
+        case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_CLOSED_EXT:
+            LOGI("[C%d] Container closed by the user", c.id);
+            c.visible = false;
+            c.closed = true;
+            break;
+        default:
+            break;
+    }
+}
+
+XrVector3f XrApp::ToggleCubeCenter(const Container& c) const {
     // Front-bottom-right corner of the box when bounded; a fixed spot near the origin when
     // immersive (the bounds are infinite there).
-    if (boundsMode_ == XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT || infiniteBounds_) {
+    if (c.Immersive() || c.infiniteBounds) {
         return {0.35f, -0.25f, 0.2f};
     }
     const float margin = kToggleCubeHalf * 1.5f;
-    return {bounds_.width * 0.5f - margin, -bounds_.height * 0.5f + margin,
-            bounds_.depth * 0.5f - margin};
+    return {c.bounds.width * 0.5f - margin, -c.bounds.height * 0.5f + margin,
+            c.bounds.depth * 0.5f - margin};
 }
 
-bool XrApp::AimHitsToggleCube(const XrPosef& aim) const {
+bool XrApp::AimHitsToggleCube(const Container& container, const XrPosef& aim) const {
     // Slab test of the aim ray (-Z of the aim pose) against the axis-aligned toggle cube.
     const Mat4 pose = Mat4::FromPose(aim);
     const float origin[3] = {aim.position.x, aim.position.y, aim.position.z};
     const float direction[3] = {-pose.m[8], -pose.m[9], -pose.m[10]};
-    const XrVector3f center = ToggleCubeCenter();
+    const XrVector3f center = ToggleCubeCenter(container);
     const float c[3] = {center.x, center.y, center.z};
     float tMin = 0.0f, tMax = 1e6f;
     for (int axis = 0; axis < 3; ++axis) {
@@ -442,73 +511,151 @@ bool XrApp::AimHitsToggleCube(const XrPosef& aim) const {
 }
 
 void XrApp::PollActions(XrTime now) {
-    toggleCubeHovered_ = false;
-    if (toggleRequested_.exchange(false)) {
+    for (auto& container : containers_) container->toggleHovered = false;
+    if (toggleRequested_.exchange(false) && !containers_.empty() &&
+        containers_.front()->handle != XR_NULL_HANDLE) {
         LOGI("Toggle requested from the Compose panel");
-        RequestBoundsMode(boundsMode_ == XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT
-                                  ? XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT
-                                  : XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT);
+        ToggleBoundsMode(*containers_.front());
     }
     if (actionSet_ == XR_NULL_HANDLE || selectAction_ == XR_NULL_HANDLE) return;
     const XrActiveActionSet activeSet{actionSet_, XR_NULL_PATH};
     XrActionsSyncInfo syncInfo{XR_TYPE_ACTIONS_SYNC_INFO};
     syncInfo.countActiveActionSets = 1;
     syncInfo.activeActionSets = &activeSet;
-    if (XR_FAILED(xrSyncActions(session_, &syncInfo)) || containerSpace_ == XR_NULL_HANDLE) return;
+    if (XR_FAILED(xrSyncActions(session_, &syncInfo))) return;
 
     for (int hand = 0; hand < 2; ++hand) {
-        XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
-        constexpr XrSpaceLocationFlags kValid =
-                XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-        if (aimSpaces_[hand] == XR_NULL_HANDLE ||
-            XR_FAILED(xrLocateSpace(aimSpaces_[hand], containerSpace_, now, &location)) ||
-            (location.locationFlags & kValid) != kValid || !AimHitsToggleCube(location.pose)) {
-            continue;
-        }
-        toggleCubeHovered_ = true;
-
-        // Pinch or select while aiming at the toggle cube switches the bounds mode. Pinches
-        // anywhere else are left alone, so grabbing the container's handle still moves it.
+        if (aimSpaces_[hand] == XR_NULL_HANDLE) continue;
         XrActionStateGetInfo getInfo{XR_TYPE_ACTION_STATE_GET_INFO};
         getInfo.action = selectAction_;
         getInfo.subactionPath = handPaths_[hand];
         XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
-        if (XR_SUCCEEDED(xrGetActionStateBoolean(session_, &getInfo, &state)) && state.isActive &&
-            state.changedSinceLastSync && state.currentState) {
-            LOGI("Toggle cube picked with the %s hand", hand == 0 ? "left" : "right");
-            RequestBoundsMode(boundsMode_ == XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT
-                                      ? XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT
-                                      : XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT);
+        const bool pressed = XR_SUCCEEDED(xrGetActionStateBoolean(session_, &getInfo, &state)) &&
+                             state.isActive && state.changedSinceLastSync && state.currentState;
+
+        // The aim ray is tested in each container's own space, against that container's cube.
+        for (auto& container : containers_) {
+            if (container->space == XR_NULL_HANDLE) continue;
+            XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
+            constexpr XrSpaceLocationFlags kValid =
+                    XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+            if (XR_FAILED(xrLocateSpace(aimSpaces_[hand], container->space, now, &location)) ||
+                (location.locationFlags & kValid) != kValid ||
+                !AimHitsToggleCube(*container, location.pose)) {
+                continue;
+            }
+            container->toggleHovered = true;
+            // Pinch or select while aiming at a toggle cube switches that container's bounds
+            // mode. Pinches anywhere else are left alone, so grabbing a container's handle still
+            // moves it.
+            if (pressed) {
+                LOGI("[C%d] Toggle cube picked with the %s hand", container->id,
+                     hand == 0 ? "left" : "right");
+                ToggleBoundsMode(*container);
+            }
         }
     }
 }
 
-void XrApp::UpdateRenderingState() {
-    if (containerVisible_ && !containerRendering_) {
+void XrApp::UpdateRenderingState(Container& c) {
+    if (c.handle == XR_NULL_HANDLE) return;
+    if (c.visible && !c.rendering) {
         XrSpatialContainerBeginInfoEXT beginInfo{XR_TYPE_SPATIAL_CONTAINER_BEGIN_INFO_EXT};
-        beginInfo.spatialContainer = container_;
+        beginInfo.spatialContainer = c.handle;
         beginInfo.primaryViewConfigurationType = viewConfigType_;
         if (XR_SUCCEEDED(xrBeginSpatialContainerRenderingEXT_(session_, &beginInfo))) {
-            containerRendering_ = true;
-            LOGI("Container rendering started");
+            c.rendering = true;
+            LOGI("[C%d] Container rendering started", c.id);
         }
-    } else if (!containerVisible_ && containerRendering_) {
+    } else if (!c.visible && c.rendering) {
         XrSpatialContainerEndInfoEXT endInfo{XR_TYPE_SPATIAL_CONTAINER_END_INFO_EXT};
-        endInfo.spatialContainer = container_;
+        endInfo.spatialContainer = c.handle;
         xrEndSpatialContainerRenderingEXT_(session_, &endInfo);
-        containerRendering_ = false;
-        LOGI("Container rendering stopped");
+        c.rendering = false;
+        LOGI("[C%d] Container rendering stopped", c.id);
     }
-    if (containerClosed_ && container_ != XR_NULL_HANDLE) {
-        renderer_->DestroySwapchains();
-        xrDestroySpace(containerSpace_);
-        containerSpace_ = XR_NULL_HANDLE;
-        xrDestroySpatialContainerEXT_(container_);
-        container_ = XR_NULL_HANDLE;
-        jclass cls = env_->GetObjectClass(activity_);
-        env_->CallVoidMethod(activity_, env_->GetMethodID(cls, "finish", "()V"));
-        env_->DeleteLocalRef(cls);
+    if (c.closed) {
+        DestroyContainer(c);
+        // The activity only goes away once the user has closed every container.
+        const bool allClosed =
+                std::all_of(containers_.begin(), containers_.end(),
+                            [](const auto& other) { return other->handle == XR_NULL_HANDLE; });
+        if (allClosed) {
+            LOGI("All containers closed, finishing the activity");
+            jclass cls = env_->GetObjectClass(activity_);
+            env_->CallVoidMethod(activity_, env_->GetMethodID(cls, "finish", "()V"));
+            env_->DeleteLocalRef(cls);
+        }
     }
+}
+
+bool XrApp::RenderContainer(Container& c, XrTime displayTime, ContainerSubmission* out) {
+    XrSpatialContainerViewLocateInfoEXT viewLocateInfo{XR_TYPE_SPATIAL_CONTAINER_VIEW_LOCATE_INFO_EXT};
+    viewLocateInfo.viewConfigurationType = viewConfigType_;
+    viewLocateInfo.space = c.space;
+    viewLocateInfo.spatialContainer = c.handle;
+    XrSpatialContainerViewsLocateInfoEXT locateInfo{XR_TYPE_SPATIAL_CONTAINER_VIEWS_LOCATE_INFO_EXT};
+    locateInfo.displayTime = displayTime;
+    locateInfo.viewLocateInfoCount = 1;
+    locateInfo.viewLocateInfos = &viewLocateInfo;
+    XrSpatialContainerViewStateEXT viewState{XR_TYPE_SPATIAL_CONTAINER_VIEW_STATE_EXT};
+    XrView views[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+
+    constexpr XrViewStateFlags kPoseValid =
+            XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
+    // frameState.shouldRender is not used: with spatial containers the session stays IDLE
+    // (it is never begun), so the per-container shouldSubmitLayers decides instead.
+    const XrResult locateResult =
+            xrLocateSpatialContainerViewsEXT_(session_, &locateInfo, 1, &viewState, 2, views);
+    const bool canSubmit = XR_SUCCEEDED(locateResult) && viewState.shouldSubmitLayers &&
+                           (viewState.viewStateFlags & kPoseValid) == kPoseValid;
+    if (canSubmit != c.lastCanSubmit) {
+        LOGI("[C%d] Container views: result %d, shouldSubmitLayers %d, flags 0x%llx, extent %dx%d",
+             c.id, locateResult, viewState.shouldSubmitLayers,
+             static_cast<unsigned long long>(viewState.viewStateFlags),
+             viewState.recommendedImageExtent.width, viewState.recommendedImageExtent.height);
+        c.lastCanSubmit = canSubmit;
+    }
+    if (!canSubmit) return false;
+
+    uint32_t eyeWidth = viewState.recommendedImageExtent.width;
+    uint32_t eyeHeight = viewState.recommendedImageExtent.height;
+    if (eyeWidth == 0 || eyeHeight == 0) {
+        eyeWidth = configViews_[0].recommendedImageRectWidth;
+        eyeHeight = configViews_[0].recommendedImageRectHeight;
+    }
+    if (!c.target->EnsureSwapchains(session_, eyeWidth, eyeHeight)) return false;
+
+    SceneInput input{};
+    input.timeSeconds = static_cast<float>(displayTime % 60'000'000'000LL) * 1e-9f;
+    input.bounds = c.bounds;
+    input.infiniteBounds = c.infiniteBounds;
+    // The mode cues follow the runtime-confirmed bounds mode (BOUNDS_CHANGED), not the request,
+    // so a denied request leaves the cube unchanged.
+    input.immersive = c.Immersive();
+    input.interactable = c.interactable;
+    input.toggleCenter = ToggleCubeCenter(c);
+    input.toggleHalfExtent = kToggleCubeHalf;
+    input.toggleHovered = c.toggleHovered;
+    std::memcpy(input.accent, c.accent, sizeof(input.accent));
+    const SceneState scene = BuildScene(input);
+
+    EyeView eyes[2];
+    BuildEyeViews(views, eyeWidth, eyeHeight, eyes);
+    for (uint32_t eye = 0; eye < 2; ++eye) {
+        out->views[eye].pose = views[eye].pose;
+        out->views[eye].fov = views[eye].fov;
+    }
+    if (!c.target->Render(eyes, scene, out->views)) return false;
+
+    out->viewConfig.viewConfigurationType = viewConfigType_;
+    out->projection.next = &out->viewConfig;
+    out->projection.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    out->projection.space = c.space;
+    out->projection.viewCount = 2;
+    out->projection.views = out->views;
+    out->layer = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&out->projection);
+    return true;
 }
 
 void XrApp::RenderFrame() {
@@ -517,106 +664,36 @@ void XrApp::RenderFrame() {
     if (XR_FAILED(xrWaitFrame(session_, &waitInfo, &frameState))) return;
 
     PollActions(frameState.predictedDisplayTime);
-    UpdateRenderingState();
+    for (auto& container : containers_) UpdateRenderingState(*container);
 
     XrFrameBeginInfo beginInfo{XR_TYPE_FRAME_BEGIN_INFO};
     if (XR_FAILED(xrBeginFrame(session_, &beginInfo))) return;
 
-    XrCompositionLayerProjection projectionLayer{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
-    XrSpatialContainerCompositionLayerViewConfigurationEXT layerViewConfig{
-            XR_TYPE_SPATIAL_CONTAINER_COMPOSITION_LAYER_VIEW_CONFIGURATION_EXT};
-    XrCompositionLayerProjectionView projectionViews[2] = {
-            {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
-            {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
-    const XrCompositionLayerBaseHeader* layers[1] = {};
-    uint32_t layerCount = 0;
+    // One XrSpatialContainerLayerEXT per rendering container, all submitted by a single xrEndFrame.
+    ContainerSubmission submissions[kContainerCount];
+    XrSpatialContainerLayerEXT containerLayers[kContainerCount];
+    uint32_t containerLayerCount = 0;
+    for (size_t i = 0; i < containers_.size() && i < kContainerCount; ++i) {
+        Container& c = *containers_[i];
+        if (!c.rendering) continue;
+        ContainerSubmission& submission = submissions[i];
+        const bool hasLayer =
+                RenderContainer(c, frameState.predictedDisplayTime, &submission);
 
-    if (containerRendering_) {
-        XrSpatialContainerViewLocateInfoEXT viewLocateInfo{
-                XR_TYPE_SPATIAL_CONTAINER_VIEW_LOCATE_INFO_EXT};
-        viewLocateInfo.viewConfigurationType = viewConfigType_;
-        viewLocateInfo.space = containerSpace_;
-        viewLocateInfo.spatialContainer = container_;
-        XrSpatialContainerViewsLocateInfoEXT locateInfo{
-                XR_TYPE_SPATIAL_CONTAINER_VIEWS_LOCATE_INFO_EXT};
-        locateInfo.displayTime = frameState.predictedDisplayTime;
-        locateInfo.viewLocateInfoCount = 1;
-        locateInfo.viewLocateInfos = &viewLocateInfo;
-        XrSpatialContainerViewStateEXT viewState{XR_TYPE_SPATIAL_CONTAINER_VIEW_STATE_EXT};
-        XrView views[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
-
-        constexpr XrViewStateFlags kPoseValid =
-                XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
-        // frameState.shouldRender is not used: with spatial containers the session stays IDLE
-        // (it is never begun), so the per-container shouldSubmitLayers decides instead.
-        const XrResult locateResult =
-                xrLocateSpatialContainerViewsEXT_(session_, &locateInfo, 1, &viewState, 2, views);
-        const bool canSubmit = XR_SUCCEEDED(locateResult) && viewState.shouldSubmitLayers &&
-                               (viewState.viewStateFlags & kPoseValid) == kPoseValid;
-        if (canSubmit != lastCanSubmit_) {
-            LOGI("Container views: result %d, shouldSubmitLayers %d, flags 0x%llx, extent %dx%d",
-                 locateResult, viewState.shouldSubmitLayers,
-                 static_cast<unsigned long long>(viewState.viewStateFlags),
-                 viewState.recommendedImageExtent.width, viewState.recommendedImageExtent.height);
-            lastCanSubmit_ = canSubmit;
-        }
-        if (canSubmit) {
-            uint32_t eyeWidth = viewState.recommendedImageExtent.width;
-            uint32_t eyeHeight = viewState.recommendedImageExtent.height;
-            if (eyeWidth == 0 || eyeHeight == 0) {
-                eyeWidth = configViews_[0].recommendedImageRectWidth;
-                eyeHeight = configViews_[0].recommendedImageRectHeight;
-            }
-
-            if (renderer_->EnsureSwapchains(session_, eyeWidth, eyeHeight)) {
-                SceneInput input{};
-                input.timeSeconds =
-                        static_cast<float>(frameState.predictedDisplayTime % 60'000'000'000LL) * 1e-9f;
-                input.bounds = bounds_;
-                input.infiniteBounds = infiniteBounds_;
-                // The mode cues follow the runtime-confirmed bounds mode (BOUNDS_CHANGED), not the
-                // request, so a denied request leaves the cube unchanged.
-                input.immersive = boundsMode_ == XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT;
-                input.interactable = containerInteractable_;
-                input.toggleCenter = ToggleCubeCenter();
-                input.toggleHalfExtent = kToggleCubeHalf;
-                input.toggleHovered = toggleCubeHovered_;
-                const SceneState scene = BuildScene(input);
-
-                EyeView eyes[2];
-                BuildEyeViews(views, eyeWidth, eyeHeight, eyes);
-                for (uint32_t eye = 0; eye < 2; ++eye) {
-                    projectionViews[eye].pose = views[eye].pose;
-                    projectionViews[eye].fov = views[eye].fov;
-                }
-                if (renderer_->Render(eyes, scene, projectionViews)) {
-                    layerViewConfig.viewConfigurationType = viewConfigType_;
-                    projectionLayer.next = &layerViewConfig;
-                    projectionLayer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-                    projectionLayer.space = containerSpace_;
-                    projectionLayer.viewCount = 2;
-                    projectionLayer.views = projectionViews;
-                    layers[0] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&projectionLayer);
-                    layerCount = 1;
-                }
-            }
-        }
+        submission.clipping.volumeClipping = XR_SPATIAL_CONTAINER_VOLUME_CLIPPING_STRICT_EXT;
+        XrSpatialContainerLayerEXT& layer = containerLayers[containerLayerCount++];
+        layer = {XR_TYPE_SPATIAL_CONTAINER_LAYER_EXT};
+        layer.next = &submission.clipping;
+        layer.spatialContainer = c.handle;
+        layer.retainPreviousSubmission = hasLayer ? XR_FALSE : XR_TRUE;
+        layer.layerCount = hasLayer ? 1 : 0;
+        layer.layers = hasLayer ? &submission.layer : nullptr;
     }
-
-    XrSpatialContainerLayerVolumeClippingEXT clipping{
-            XR_TYPE_SPATIAL_CONTAINER_LAYER_VOLUME_CLIPPING_EXT};
-    clipping.volumeClipping = XR_SPATIAL_CONTAINER_VOLUME_CLIPPING_STRICT_EXT;
-    XrSpatialContainerLayerEXT containerLayer{XR_TYPE_SPATIAL_CONTAINER_LAYER_EXT};
-    containerLayer.next = &clipping;
-    containerLayer.spatialContainer = container_;
-    containerLayer.retainPreviousSubmission = layerCount == 0 ? XR_TRUE : XR_FALSE;
-    containerLayer.layerCount = layerCount;
-    containerLayer.layers = layerCount > 0 ? layers : nullptr;
 
     XrSpatialContainerLayerFrameEndInfoEXT containerEndInfo{
             XR_TYPE_SPATIAL_CONTAINER_LAYER_FRAME_END_INFO_EXT};
-    containerEndInfo.containerLayerCount = containerRendering_ ? 1 : 0;
-    containerEndInfo.containerLayers = containerRendering_ ? &containerLayer : nullptr;
+    containerEndInfo.containerLayerCount = containerLayerCount;
+    containerEndInfo.containerLayers = containerLayerCount > 0 ? containerLayers : nullptr;
 
     XrFrameEndInfo endInfo{XR_TYPE_FRAME_END_INFO};
     endInfo.next = &containerEndInfo;

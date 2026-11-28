@@ -107,6 +107,8 @@ wgpu::Buffer CreateBuffer(const wgpu::Device& device, wgpu::BufferUsage usage, c
     return buffer;
 }
 
+class WebGpuTarget;
+
 class WebGpuRenderer final : public Renderer {
 public:
     explicit WebGpuRenderer(JavaVM* vm) : vm_(vm) {}
@@ -117,17 +119,15 @@ public:
                                   std::vector<const char*>* enabled) override;
     bool Initialize(XrInstance instance, XrSystemId systemId) override;
     const void* SessionBinding() const override { return &binding_; }
-    bool EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) override;
-    void DestroySwapchains() override;
-    bool Render(const EyeView (&eyes)[2], const SceneState& scene,
-                XrCompositionLayerProjectionView (&views)[2]) override;
+    std::unique_ptr<RenderTarget> CreateTarget() override;
 
 private:
+    friend class WebGpuTarget;
+
     bool InitializeDawn();
     bool CreateEglContext();
-    bool ConfigureSurface(ANativeWindow* window, uint32_t width, uint32_t height);
-    void ReleaseSurface();
-    void CreatePipelines();
+    // (Re)creates the pipelines when a surface reports another format.
+    void EnsurePipelines(wgpu::TextureFormat format);
 
     JavaVM* vm_;
 
@@ -139,26 +139,16 @@ private:
     XrGraphicsBindingOpenGLESAndroidKHR binding_{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
 
     PFN_xrCreateSwapchainAndroidSurfaceKHR xrCreateSwapchainAndroidSurfaceKHR_ = nullptr;
-    XrSwapchain swapchain_ = XR_NULL_HANDLE;
-    jobject surfaceRef_ = nullptr;  // Global ref to the swapchain's Java Surface.
-    uint32_t eyeWidth_ = 0;
-    uint32_t eyeHeight_ = 0;
-    bool swapchainFailed_ = false;
 
     wgpu::Instance instance_;
     wgpu::Adapter adapter_;
     wgpu::Device device_;
     wgpu::Queue queue_;
-    wgpu::Surface surface_;
-    ANativeWindow* window_ = nullptr;
     wgpu::TextureFormat surfaceFormat_ = wgpu::TextureFormat::Undefined;
-    wgpu::Texture depthTexture_;
 
     wgpu::RenderPipeline litPipeline_;
     wgpu::RenderPipeline linePipeline_;
     wgpu::BindGroupLayout bindGroupLayout_;
-    wgpu::BindGroup bindGroup_;
-    wgpu::Buffer uniformBuffer_;
     wgpu::Buffer cubeVertexBuffer_;
     wgpu::Buffer cubeIndexBuffer_;
     wgpu::Buffer lineVertexBuffer_;
@@ -166,14 +156,41 @@ private:
     uint32_t lineVertexCount_ = 0;
 };
 
+// The surface swapchain, depth texture and uniforms of one container. The device, pipelines and
+// geometry come from the renderer, which outlives every target.
+class WebGpuTarget final : public RenderTarget {
+public:
+    explicit WebGpuTarget(WebGpuRenderer& renderer);
+    ~WebGpuTarget() override { DestroySwapchains(); }
+
+    bool EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) override;
+    void DestroySwapchains() override;
+    bool Render(const EyeView (&eyes)[2], const SceneState& scene,
+                XrCompositionLayerProjectionView (&views)[2]) override;
+
+private:
+    bool ConfigureSurface(ANativeWindow* window, uint32_t width, uint32_t height);
+    void ReleaseSurface();
+
+    WebGpuRenderer& r_;
+    XrSwapchain swapchain_ = XR_NULL_HANDLE;
+    jobject surfaceRef_ = nullptr;  // Global ref to the swapchain's Java Surface.
+    uint32_t eyeWidth_ = 0;
+    uint32_t eyeHeight_ = 0;
+    bool swapchainFailed_ = false;
+
+    wgpu::Surface surface_;
+    ANativeWindow* window_ = nullptr;
+    wgpu::Texture depthTexture_;
+    wgpu::Buffer uniformBuffer_;
+    wgpu::BindGroup bindGroup_;
+};
+
 WebGpuRenderer::~WebGpuRenderer() {
-    DestroySwapchains();
     // Release Dawn objects before the EGL context, in reverse creation order.
     litPipeline_ = nullptr;
     linePipeline_ = nullptr;
-    bindGroup_ = nullptr;
     bindGroupLayout_ = nullptr;
-    uniformBuffer_ = nullptr;
     cubeVertexBuffer_ = nullptr;
     cubeIndexBuffer_ = nullptr;
     lineVertexBuffer_ = nullptr;
@@ -319,8 +336,6 @@ bool WebGpuRenderer::InitializeDawn() {
     lineVertexCount_ = static_cast<uint32_t>(lines.size());
     lineVertexBuffer_ = CreateBuffer(device_, wgpu::BufferUsage::Vertex, lines.data(),
                                      lines.size() * sizeof(Vertex));
-    uniformBuffer_ =
-            CreateBuffer(device_, wgpu::BufferUsage::Uniform, nullptr, kUniformBufferSize);
 
     wgpu::BindGroupLayoutEntry layoutEntry{};
     layoutEntry.binding = 0;
@@ -332,20 +347,17 @@ bool WebGpuRenderer::InitializeDawn() {
     layoutDescriptor.entryCount = 1;
     layoutDescriptor.entries = &layoutEntry;
     bindGroupLayout_ = device_.CreateBindGroupLayout(&layoutDescriptor);
-
-    wgpu::BindGroupEntry entry{};
-    entry.binding = 0;
-    entry.buffer = uniformBuffer_;
-    entry.size = sizeof(Uniforms);
-    wgpu::BindGroupDescriptor bindGroupDescriptor{};
-    bindGroupDescriptor.layout = bindGroupLayout_;
-    bindGroupDescriptor.entryCount = 1;
-    bindGroupDescriptor.entries = &entry;
-    bindGroup_ = device_.CreateBindGroup(&bindGroupDescriptor);
     return true;
 }
 
-void WebGpuRenderer::CreatePipelines() {
+std::unique_ptr<RenderTarget> WebGpuRenderer::CreateTarget() {
+    return std::make_unique<WebGpuTarget>(*this);
+}
+
+void WebGpuRenderer::EnsurePipelines(wgpu::TextureFormat format) {
+    if (format == surfaceFormat_ && litPipeline_ != nullptr) return;
+    surfaceFormat_ = format;
+
     wgpu::ShaderSourceWGSL wgsl{};
     wgsl.code = kShader;
     wgpu::ShaderModuleDescriptor shaderDescriptor{};
@@ -401,7 +413,22 @@ void WebGpuRenderer::CreatePipelines() {
     linePipeline_ = create("fs_unlit", wgpu::PrimitiveTopology::LineList);
 }
 
-bool WebGpuRenderer::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) {
+WebGpuTarget::WebGpuTarget(WebGpuRenderer& renderer) : r_(renderer) {
+    // One uniform buffer per target: each container is drawn with its own transforms.
+    uniformBuffer_ =
+            CreateBuffer(r_.device_, wgpu::BufferUsage::Uniform, nullptr, kUniformBufferSize);
+    wgpu::BindGroupEntry entry{};
+    entry.binding = 0;
+    entry.buffer = uniformBuffer_;
+    entry.size = sizeof(Uniforms);
+    wgpu::BindGroupDescriptor bindGroupDescriptor{};
+    bindGroupDescriptor.layout = r_.bindGroupLayout_;
+    bindGroupDescriptor.entryCount = 1;
+    bindGroupDescriptor.entries = &entry;
+    bindGroup_ = r_.device_.CreateBindGroup(&bindGroupDescriptor);
+}
+
+bool WebGpuTarget::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) {
     if (swapchain_ != XR_NULL_HANDLE && eyeWidth == eyeWidth_ && eyeHeight == eyeHeight_) {
         return true;
     }
@@ -417,14 +444,14 @@ bool WebGpuRenderer::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint
     createInfo.height = eyeHeight;
     jobject surface = nullptr;
     const XrResult result =
-            xrCreateSwapchainAndroidSurfaceKHR_(session, &createInfo, &swapchain_, &surface);
+            r_.xrCreateSwapchainAndroidSurfaceKHR_(session, &createInfo, &swapchain_, &surface);
     if (XR_FAILED(result)) {
         LOGE("xrCreateSwapchainAndroidSurfaceKHR failed: %d", result);
         swapchain_ = XR_NULL_HANDLE;
         return false;
     }
     JNIEnv* env = nullptr;
-    vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);  // Attached by XrApp.
+    r_.vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);  // Attached by XrApp.
     surfaceRef_ = env->NewGlobalRef(surface);
 
     ANativeWindow* window = ANativeWindow_fromSurface(env, surfaceRef_);
@@ -439,7 +466,7 @@ bool WebGpuRenderer::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint
     return true;
 }
 
-void WebGpuRenderer::DestroySwapchains() {
+void WebGpuTarget::DestroySwapchains() {
     ReleaseSurface();
     if (swapchain_ != XR_NULL_HANDLE) {
         xrDestroySwapchain(swapchain_);
@@ -447,14 +474,14 @@ void WebGpuRenderer::DestroySwapchains() {
     }
     if (surfaceRef_ != nullptr) {
         JNIEnv* env = nullptr;
-        vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
+        r_.vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
         if (env != nullptr) env->DeleteGlobalRef(surfaceRef_);
         surfaceRef_ = nullptr;
     }
     eyeWidth_ = eyeHeight_ = 0;
 }
 
-bool WebGpuRenderer::ConfigureSurface(ANativeWindow* window, uint32_t width, uint32_t height) {
+bool WebGpuTarget::ConfigureSurface(ANativeWindow* window, uint32_t width, uint32_t height) {
     ReleaseSurface();
     ANativeWindow_acquire(window);
     window_ = window;
@@ -463,7 +490,7 @@ bool WebGpuRenderer::ConfigureSurface(ANativeWindow* window, uint32_t width, uin
     source.window = window;
     wgpu::SurfaceDescriptor surfaceDescriptor{};
     surfaceDescriptor.nextInChain = &source;
-    surface_ = instance_.CreateSurface(&surfaceDescriptor);
+    surface_ = r_.instance_.CreateSurface(&surfaceDescriptor);
     if (surface_ == nullptr) {
         LOGE("Failed to create the WebGPU surface");
         ReleaseSurface();
@@ -471,7 +498,7 @@ bool WebGpuRenderer::ConfigureSurface(ANativeWindow* window, uint32_t width, uin
     }
 
     wgpu::SurfaceCapabilities capabilities;
-    surface_.GetCapabilities(adapter_, &capabilities);
+    surface_.GetCapabilities(r_.adapter_, &capabilities);
     if (capabilities.formatCount == 0) {
         LOGE("Surface reports no formats");
         ReleaseSurface();
@@ -486,7 +513,7 @@ bool WebGpuRenderer::ConfigureSurface(ANativeWindow* window, uint32_t width, uin
     }
 
     wgpu::SurfaceConfiguration config{};
-    config.device = device_;
+    config.device = r_.device_;
     config.format = format;
     config.width = width;
     config.height = height;
@@ -496,20 +523,17 @@ bool WebGpuRenderer::ConfigureSurface(ANativeWindow* window, uint32_t width, uin
     LOGI("WebGPU: surface configured %ux%u, format %d, alpha mode %d", width, height,
          static_cast<int>(format), static_cast<int>(alphaMode));
 
-    if (format != surfaceFormat_ || litPipeline_ == nullptr) {
-        surfaceFormat_ = format;
-        CreatePipelines();
-    }
+    r_.EnsurePipelines(format);  // Shared by all targets.
 
     wgpu::TextureDescriptor depthDescriptor{};
     depthDescriptor.size = {width, height, 1};
     depthDescriptor.format = wgpu::TextureFormat::Depth24Plus;
     depthDescriptor.usage = wgpu::TextureUsage::RenderAttachment;
-    depthTexture_ = device_.CreateTexture(&depthDescriptor);
+    depthTexture_ = r_.device_.CreateTexture(&depthDescriptor);
     return true;
 }
 
-void WebGpuRenderer::ReleaseSurface() {
+void WebGpuTarget::ReleaseSurface() {
     if (surface_ != nullptr) {
         surface_.Unconfigure();
         surface_ = nullptr;
@@ -521,13 +545,13 @@ void WebGpuRenderer::ReleaseSurface() {
     }
 }
 
-bool WebGpuRenderer::Render(const EyeView (&eyes)[2], const SceneState& scene,
+bool WebGpuTarget::Render(const EyeView (&eyes)[2], const SceneState& scene,
                             XrCompositionLayerProjectionView (&views)[2]) {
     if (surface_ == nullptr) return false;
 
     uint8_t uniformData[kUniformBufferSize];
     PackUniforms(eyes, scene, uniformData);
-    queue_.WriteBuffer(uniformBuffer_, 0, uniformData, sizeof(uniformData));
+    r_.queue_.WriteBuffer(uniformBuffer_, 0, uniformData, sizeof(uniformData));
 
     wgpu::SurfaceTexture surfaceTexture;
     surface_.GetCurrentTexture(&surfaceTexture);
@@ -552,7 +576,7 @@ bool WebGpuRenderer::Render(const EyeView (&eyes)[2], const SceneState& scene,
     passDescriptor.colorAttachments = &colorAttachment;
     passDescriptor.depthStencilAttachment = &depthAttachment;
 
-    wgpu::CommandEncoder encoder = device_.CreateCommandEncoder();
+    wgpu::CommandEncoder encoder = r_.device_.CreateCommandEncoder();
     wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&passDescriptor);
     for (uint32_t eye = 0; eye < 2; ++eye) {
         const EyeView& view = eyes[eye];
@@ -563,27 +587,27 @@ bool WebGpuRenderer::Render(const EyeView (&eyes)[2], const SceneState& scene,
                             view.viewportHeight);
 
         uint32_t offset = UniformOffset(eye, kSlotCube);
-        pass.SetPipeline(litPipeline_);
+        pass.SetPipeline(r_.litPipeline_);
         pass.SetBindGroup(0, bindGroup_, 1, &offset);
-        pass.SetVertexBuffer(0, cubeVertexBuffer_);
-        pass.SetIndexBuffer(cubeIndexBuffer_, wgpu::IndexFormat::Uint16);
-        pass.DrawIndexed(cubeIndexCount_);
+        pass.SetVertexBuffer(0, r_.cubeVertexBuffer_);
+        pass.SetIndexBuffer(r_.cubeIndexBuffer_, wgpu::IndexFormat::Uint16);
+        pass.DrawIndexed(r_.cubeIndexCount_);
 
         offset = UniformOffset(eye, kSlotToggle);
         pass.SetBindGroup(0, bindGroup_, 1, &offset);
-        pass.DrawIndexed(cubeIndexCount_);
+        pass.DrawIndexed(r_.cubeIndexCount_);
 
         if (scene.showBounds) {
             offset = UniformOffset(eye, kSlotBounds);
-            pass.SetPipeline(linePipeline_);
+            pass.SetPipeline(r_.linePipeline_);
             pass.SetBindGroup(0, bindGroup_, 1, &offset);
-            pass.SetVertexBuffer(0, lineVertexBuffer_);
-            pass.Draw(lineVertexCount_);
+            pass.SetVertexBuffer(0, r_.lineVertexBuffer_);
+            pass.Draw(r_.lineVertexCount_);
         }
     }
     pass.End();
     wgpu::CommandBuffer commands = encoder.Finish();
-    queue_.Submit(1, &commands);
+    r_.queue_.Submit(1, &commands);
     surface_.Present();
 
     for (uint32_t eye = 0; eye < 2; ++eye) {
