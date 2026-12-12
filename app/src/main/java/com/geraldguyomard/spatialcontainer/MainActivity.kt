@@ -94,7 +94,6 @@ private fun ControlPanel() {
             Button(onClick = { ContainerRenderer.toggleBoundsMode() }) {
                 Text(if (immersive) "Switch to bounded" else "Switch to immersive")
             }
-            Text("Rendered with WebGPU (Dawn)")
         }
     }
 }
