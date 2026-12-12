@@ -14,27 +14,17 @@
  * limitations under the License.
  */
 
-// WebGPU (Dawn) backend. Dawn creates its own Vulkan device and cannot render into OpenXR
-// swapchain images, so color goes through XR_KHR_android_surface_swapchain (an Android Surface that
-// Dawn presents to). OpenXR still requires a graphics binding for the session: a 1x1 pbuffer EGL
-// context is created for that purpose only and never draws. Surface swapchains carry no depth, so
-// this backend submits no layer depth.
+// Renderer and RenderTarget: see renderer.h.
 
-#include <EGL/egl.h>
-#include <GLES3/gl3.h>
-#include <android/native_window.h>
+#include "renderer.h"
+
 #include <android/native_window_jni.h>
-#include <jni.h>
-#include <openxr/openxr.h>
-#include <openxr/openxr_platform.h>
-#include <webgpu/webgpu_cpp.h>
 
-#include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "log.h"
-#include "renderer.h"
 
 namespace {
 
@@ -68,7 +58,6 @@ struct VertexOut {
     return out;
 }
 
-// Keep in sync with shaders/lit.frag (Vulkan backend).
 @fragment fn fs_lit(in : VertexOut) -> @location(0) vec4f {
     let light = normalize(vec3f(0.4, 0.8, 0.5));
     let diffuse = 0.35 + 0.65 * max(dot(normalize(in.normal), light), 0.0);
@@ -107,119 +96,9 @@ wgpu::Buffer CreateBuffer(const wgpu::Device& device, wgpu::BufferUsage usage, c
     return buffer;
 }
 
-class WebGpuTarget;
+}  // namespace
 
-class WebGpuRenderer final : public Renderer {
-public:
-    explicit WebGpuRenderer(JavaVM* vm) : vm_(vm) {}
-    ~WebGpuRenderer() override;
-
-    const char* Name() const override { return "WebGPU"; }
-    bool SelectInstanceExtensions(const std::vector<std::string>& available,
-                                  std::vector<const char*>* enabled) override;
-    bool Initialize(XrInstance instance, XrSystemId systemId) override;
-    const void* SessionBinding() const override { return &binding_; }
-    std::unique_ptr<RenderTarget> CreateTarget() override;
-
-private:
-    friend class WebGpuTarget;
-
-    bool InitializeDawn();
-    bool CreateEglContext();
-    // (Re)creates the pipelines when a surface reports another format.
-    void EnsurePipelines(wgpu::TextureFormat format);
-
-    JavaVM* vm_;
-
-    // EGL context used only to satisfy the session graphics binding.
-    EGLDisplay eglDisplay_ = EGL_NO_DISPLAY;
-    EGLContext eglContext_ = EGL_NO_CONTEXT;
-    EGLSurface eglSurface_ = EGL_NO_SURFACE;
-    EGLConfig eglConfig_ = nullptr;
-    XrGraphicsBindingOpenGLESAndroidKHR binding_{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
-
-    PFN_xrCreateSwapchainAndroidSurfaceKHR xrCreateSwapchainAndroidSurfaceKHR_ = nullptr;
-
-    wgpu::Instance instance_;
-    wgpu::Adapter adapter_;
-    wgpu::Device device_;
-    wgpu::Queue queue_;
-    wgpu::TextureFormat surfaceFormat_ = wgpu::TextureFormat::Undefined;
-
-    wgpu::RenderPipeline litPipeline_;
-    wgpu::RenderPipeline linePipeline_;
-    wgpu::BindGroupLayout bindGroupLayout_;
-    wgpu::Buffer cubeVertexBuffer_;
-    wgpu::Buffer cubeIndexBuffer_;
-    wgpu::Buffer lineVertexBuffer_;
-    uint32_t cubeIndexCount_ = 0;
-    uint32_t lineVertexCount_ = 0;
-};
-
-// The surface swapchain, depth texture and uniforms of one container. The device, pipelines and
-// geometry come from the renderer, which outlives every target.
-class WebGpuTarget final : public RenderTarget {
-public:
-    explicit WebGpuTarget(WebGpuRenderer& renderer);
-    ~WebGpuTarget() override { DestroySwapchains(); }
-
-    bool EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) override;
-    void DestroySwapchains() override;
-    bool Render(const EyeView (&eyes)[2], const SceneState& scene,
-                XrCompositionLayerProjectionView (&views)[2]) override;
-
-private:
-    bool ConfigureSurface(ANativeWindow* window, uint32_t width, uint32_t height);
-    void ReleaseSurface();
-
-    WebGpuRenderer& r_;
-    XrSwapchain swapchain_ = XR_NULL_HANDLE;
-    jobject surfaceRef_ = nullptr;  // Global ref to the swapchain's Java Surface.
-    uint32_t eyeWidth_ = 0;
-    uint32_t eyeHeight_ = 0;
-    bool swapchainFailed_ = false;
-
-    wgpu::Surface surface_;
-    ANativeWindow* window_ = nullptr;
-    wgpu::Texture depthTexture_;
-    wgpu::Buffer uniformBuffer_;
-    wgpu::BindGroup bindGroup_;
-};
-
-WebGpuRenderer::~WebGpuRenderer() {
-    // Release Dawn objects before the EGL context, in reverse creation order.
-    litPipeline_ = nullptr;
-    linePipeline_ = nullptr;
-    bindGroupLayout_ = nullptr;
-    cubeVertexBuffer_ = nullptr;
-    cubeIndexBuffer_ = nullptr;
-    lineVertexBuffer_ = nullptr;
-    queue_ = nullptr;
-    device_ = nullptr;
-    adapter_ = nullptr;
-    instance_ = nullptr;
-    if (eglDisplay_ != EGL_NO_DISPLAY) {
-        eglMakeCurrent(eglDisplay_, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        if (eglSurface_ != EGL_NO_SURFACE) eglDestroySurface(eglDisplay_, eglSurface_);
-        if (eglContext_ != EGL_NO_CONTEXT) eglDestroyContext(eglDisplay_, eglContext_);
-        eglTerminate(eglDisplay_);
-    }
-}
-
-bool WebGpuRenderer::SelectInstanceExtensions(const std::vector<std::string>& available,
-                                              std::vector<const char*>* enabled) {
-    for (const char* name :
-         {XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME, XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME}) {
-        if (std::find(available.begin(), available.end(), name) == available.end()) {
-            LOGE("WebGPU backend: required extension %s is not supported", name);
-            return false;
-        }
-        enabled->push_back(name);
-    }
-    return true;
-}
-
-bool WebGpuRenderer::Initialize(XrInstance instance, XrSystemId systemId) {
+bool Renderer::Initialize(XrInstance instance, XrSystemId systemId) {
     PFN_xrGetOpenGLESGraphicsRequirementsKHR getRequirements = nullptr;
     if (!LoadXrFunction(instance, "xrGetOpenGLESGraphicsRequirementsKHR", &getRequirements) ||
         !LoadXrFunction(instance, "xrCreateSwapchainAndroidSurfaceKHR",
@@ -233,39 +112,41 @@ bool WebGpuRenderer::Initialize(XrInstance instance, XrSystemId systemId) {
         return false;
     }
     if (!CreateEglContext() || !InitializeDawn()) return false;
-    binding_.display = eglDisplay_;
+    binding_.display = eglDisplay_.get();
     binding_.config = eglConfig_;
-    binding_.context = eglContext_;
+    binding_.context = eglContext_.get();
     return true;
 }
 
-bool WebGpuRenderer::CreateEglContext() {
-    eglDisplay_ = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (!eglInitialize(eglDisplay_, nullptr, nullptr)) return false;
+bool Renderer::CreateEglContext() {
+    const EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr)) return false;
+    eglDisplay_ = EglDisplayPtr(display);
 
     const EGLint configAttribs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
                                     EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
                                     EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
                                     EGL_ALPHA_SIZE, 8, EGL_NONE};
     EGLint numConfigs = 0;
-    if (!eglChooseConfig(eglDisplay_, configAttribs, &eglConfig_, 1, &numConfigs) ||
-        numConfigs == 0) {
+    if (!eglChooseConfig(display, configAttribs, &eglConfig_, 1, &numConfigs) || numConfigs == 0) {
         LOGE("eglChooseConfig failed");
         return false;
     }
     const EGLint contextAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
-    eglContext_ = eglCreateContext(eglDisplay_, eglConfig_, EGL_NO_CONTEXT, contextAttribs);
+    eglContext_ = EglContextPtr(eglCreateContext(display, eglConfig_, EGL_NO_CONTEXT, contextAttribs),
+                                EglContextDeleter{display});
     const EGLint surfaceAttribs[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
-    eglSurface_ = eglCreatePbufferSurface(eglDisplay_, eglConfig_, surfaceAttribs);
-    if (eglContext_ == EGL_NO_CONTEXT || eglSurface_ == EGL_NO_SURFACE ||
-        !eglMakeCurrent(eglDisplay_, eglSurface_, eglSurface_, eglContext_)) {
+    eglSurface_ = EglSurfacePtr(eglCreatePbufferSurface(display, eglConfig_, surfaceAttribs),
+                                EglSurfaceDeleter{display});
+    if (!eglContext_ || !eglSurface_ ||
+        !eglMakeCurrent(display, eglSurface_.get(), eglSurface_.get(), eglContext_.get())) {
         LOGE("Failed to create the EGL context for the session binding");
         return false;
     }
     return true;
 }
 
-bool WebGpuRenderer::InitializeDawn() {
+bool Renderer::InitializeDawn() {
     static constexpr auto kTimedWaitAny = wgpu::InstanceFeatureName::TimedWaitAny;
     wgpu::InstanceDescriptor instanceDescriptor{};
     instanceDescriptor.requiredFeatureCount = 1;
@@ -300,7 +181,7 @@ bool WebGpuRenderer::InitializeDawn() {
     deviceDescriptor.SetDeviceLostCallback(
             wgpu::CallbackMode::AllowSpontaneous,
             [](const wgpu::Device&, wgpu::DeviceLostReason reason, wgpu::StringView message) {
-                // Destroyed is the normal teardown when switching backends or quitting.
+                // Destroyed is the normal teardown when the session ends.
                 if (reason == wgpu::DeviceLostReason::Destroyed) return;
                 LOGE("WebGPU device lost (%d): %s", static_cast<int>(reason),
                      std::string(message).c_str());
@@ -350,11 +231,11 @@ bool WebGpuRenderer::InitializeDawn() {
     return true;
 }
 
-std::unique_ptr<RenderTarget> WebGpuRenderer::CreateTarget() {
-    return std::make_unique<WebGpuTarget>(*this);
+std::unique_ptr<RenderTarget> Renderer::CreateTarget() {
+    return std::make_unique<RenderTarget>(*this);
 }
 
-void WebGpuRenderer::EnsurePipelines(wgpu::TextureFormat format) {
+void Renderer::EnsurePipelines(wgpu::TextureFormat format) {
     if (format == surfaceFormat_ && litPipeline_ != nullptr) return;
     surfaceFormat_ = format;
 
@@ -413,7 +294,7 @@ void WebGpuRenderer::EnsurePipelines(wgpu::TextureFormat format) {
     linePipeline_ = create("fs_unlit", wgpu::PrimitiveTopology::LineList);
 }
 
-WebGpuTarget::WebGpuTarget(WebGpuRenderer& renderer) : r_(renderer) {
+RenderTarget::RenderTarget(Renderer& renderer) : r_(renderer) {
     // One uniform buffer per target: each container is drawn with its own transforms.
     uniformBuffer_ =
             CreateBuffer(r_.device_, wgpu::BufferUsage::Uniform, nullptr, kUniformBufferSize);
@@ -428,8 +309,8 @@ WebGpuTarget::WebGpuTarget(WebGpuRenderer& renderer) : r_(renderer) {
     bindGroup_ = r_.device_.CreateBindGroup(&bindGroupDescriptor);
 }
 
-bool WebGpuTarget::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) {
-    if (swapchain_ != XR_NULL_HANDLE && eyeWidth == eyeWidth_ && eyeHeight == eyeHeight_) {
+bool RenderTarget::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) {
+    if (swapchain_ && eyeWidth == eyeWidth_ && eyeHeight == eyeHeight_) {
         return true;
     }
     DestroySwapchains();
@@ -442,52 +323,48 @@ bool WebGpuTarget::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32
     createInfo.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
     createInfo.width = eyeWidth * 2;
     createInfo.height = eyeHeight;
+    XrSwapchain swapchain = XR_NULL_HANDLE;
     jobject surface = nullptr;
     const XrResult result =
-            r_.xrCreateSwapchainAndroidSurfaceKHR_(session, &createInfo, &swapchain_, &surface);
+            r_.xrCreateSwapchainAndroidSurfaceKHR_(session, &createInfo, &swapchain, &surface);
     if (XR_FAILED(result)) {
         LOGE("xrCreateSwapchainAndroidSurfaceKHR failed: %d", result);
-        swapchain_ = XR_NULL_HANDLE;
         return false;
     }
+    swapchain_ = XrSwapchainPtr(swapchain);
     JNIEnv* env = nullptr;
     r_.vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);  // Attached by XrApp.
-    surfaceRef_ = env->NewGlobalRef(surface);
+    surfaceRef_ = GlobalRefPtr(env->NewGlobalRef(surface), GlobalRefDeleter{r_.vm_});
 
-    ANativeWindow* window = ANativeWindow_fromSurface(env, surfaceRef_);
-    const bool configured = ConfigureSurface(window, createInfo.width, createInfo.height);
-    ANativeWindow_release(window);
-    if (!configured) return false;
+    if (!ConfigureSurface(ANativeWindowPtr(ANativeWindow_fromSurface(env, surfaceRef_.get())),
+                          createInfo.width, createInfo.height)) {
+        return false;
+    }
 
     eyeWidth_ = eyeWidth;
     eyeHeight_ = eyeHeight;
     swapchainFailed_ = false;
-    LOGI("WebGPU: surface swapchain %ux%u per eye (no layer depth)", eyeWidth, eyeHeight);
+    LOGI("Surface swapchain %ux%u per eye (no layer depth)", eyeWidth, eyeHeight);
     return true;
 }
 
-void WebGpuTarget::DestroySwapchains() {
+void RenderTarget::DestroySwapchains() {
     ReleaseSurface();
-    if (swapchain_ != XR_NULL_HANDLE) {
-        xrDestroySwapchain(swapchain_);
-        swapchain_ = XR_NULL_HANDLE;
-    }
-    if (surfaceRef_ != nullptr) {
-        JNIEnv* env = nullptr;
-        r_.vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);
-        if (env != nullptr) env->DeleteGlobalRef(surfaceRef_);
-        surfaceRef_ = nullptr;
-    }
+    swapchain_.reset();
+    surfaceRef_.reset();
     eyeWidth_ = eyeHeight_ = 0;
 }
 
-bool WebGpuTarget::ConfigureSurface(ANativeWindow* window, uint32_t width, uint32_t height) {
+bool RenderTarget::ConfigureSurface(ANativeWindowPtr window, uint32_t width, uint32_t height) {
     ReleaseSurface();
-    ANativeWindow_acquire(window);
-    window_ = window;
+    if (!window) {
+        LOGE("ANativeWindow_fromSurface failed");
+        return false;
+    }
+    window_ = std::move(window);
 
     wgpu::SurfaceSourceAndroidNativeWindow source{};
-    source.window = window;
+    source.window = window_.get();
     wgpu::SurfaceDescriptor surfaceDescriptor{};
     surfaceDescriptor.nextInChain = &source;
     surface_ = r_.instance_.CreateSurface(&surfaceDescriptor);
@@ -520,7 +397,7 @@ bool WebGpuTarget::ConfigureSurface(ANativeWindow* window, uint32_t width, uint3
     config.alphaMode = alphaMode;
     config.presentMode = wgpu::PresentMode::Fifo;
     surface_.Configure(&config);
-    LOGI("WebGPU: surface configured %ux%u, format %d, alpha mode %d", width, height,
+    LOGI("Surface configured %ux%u, format %d, alpha mode %d", width, height,
          static_cast<int>(format), static_cast<int>(alphaMode));
 
     r_.EnsurePipelines(format);  // Shared by all targets.
@@ -533,19 +410,16 @@ bool WebGpuTarget::ConfigureSurface(ANativeWindow* window, uint32_t width, uint3
     return true;
 }
 
-void WebGpuTarget::ReleaseSurface() {
+void RenderTarget::ReleaseSurface() {
     if (surface_ != nullptr) {
         surface_.Unconfigure();
         surface_ = nullptr;
     }
     depthTexture_ = nullptr;
-    if (window_ != nullptr) {
-        ANativeWindow_release(window_);
-        window_ = nullptr;
-    }
+    window_.reset();
 }
 
-bool WebGpuTarget::Render(const EyeView (&eyes)[2], const SceneState& scene,
+bool RenderTarget::Render(const EyeView (&eyes)[2], const SceneState& scene,
                             XrCompositionLayerProjectionView (&views)[2]) {
     if (surface_ == nullptr) return false;
 
@@ -611,17 +485,11 @@ bool WebGpuTarget::Render(const EyeView (&eyes)[2], const SceneState& scene,
     surface_.Present();
 
     for (uint32_t eye = 0; eye < 2; ++eye) {
-        views[eye].subImage.swapchain = swapchain_;
+        views[eye].subImage.swapchain = swapchain_.get();
         views[eye].subImage.imageRect.offset = {static_cast<int32_t>(eyes[eye].viewportX), 0};
         views[eye].subImage.imageRect.extent = {static_cast<int32_t>(eyes[eye].viewportWidth),
                                                 static_cast<int32_t>(eyes[eye].viewportHeight)};
         views[eye].subImage.imageArrayIndex = 0;
     }
     return true;
-}
-
-}  // namespace
-
-std::unique_ptr<Renderer> CreateWebGpuRenderer(JavaVM* vm) {
-    return std::make_unique<WebGpuRenderer>(vm);
 }

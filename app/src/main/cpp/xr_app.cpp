@@ -63,26 +63,19 @@ bool HasExtension(const std::vector<XrExtensionProperties>& extensions, const ch
 }  // namespace
 
 XrApp::~XrApp() {
+    // Ends rendering of the containers still open. Everything else is released by the members'
+    // destructors, in the order documented in xr_app.h.
     for (auto& container : containers_) DestroyContainer(*container);
-    containers_.clear();
-    for (XrSpace space : aimSpaces_) {
-        if (space != XR_NULL_HANDLE) xrDestroySpace(space);
-    }
-    if (actionSet_ != XR_NULL_HANDLE) xrDestroyActionSet(actionSet_);
-    if (session_ != XR_NULL_HANDLE) xrDestroySession(session_);
-    renderer_.reset();  // GPU device after the session that used it.
-    if (instance_ != XR_NULL_HANDLE) xrDestroyInstance(instance_);
-    if (env_ != nullptr) vm_->DetachCurrentThread();
 }
 
 bool XrApp::Initialize() {
-    vm_->AttachCurrentThread(&env_, nullptr);
+    JNIEnv* env = nullptr;
+    if (vm_->AttachCurrentThread(&env, nullptr) != JNI_OK) return false;
+    env_ = AttachedJniEnvPtr(env, JniDetachDeleter{vm_});
 
-    renderer_ = CreateRenderer(backend_, vm_);
-    LOGI("Renderer: %s", renderer_->Name());
-
-    if (!CreateInstance() || !InitializeSystem() || !renderer_->Initialize(instance_, systemId_) ||
-        !CreateSession()) {
+    renderer_ = std::make_unique<Renderer>(vm_);
+    if (!CreateInstance() || !InitializeSystem() ||
+        !renderer_->Initialize(instance_.get(), systemId_) || !CreateSession()) {
         return false;
     }
     // Every container runs the same code; only its id and accent colour differ.
@@ -92,10 +85,7 @@ bool XrApp::Initialize() {
         std::memcpy(container->accent, kAccents[i % std::size(kAccents)], sizeof(container->accent));
         container->boundsMode = initialBoundsMode_;
         container->target = renderer_->CreateTarget();
-        if (!container->target || !CreateContainer(*container)) {
-            DestroyContainer(*container);
-            return false;
-        }
+        if (!CreateContainer(*container)) return false;
         containers_.push_back(std::move(container));
     }
     return true;
@@ -120,6 +110,9 @@ bool XrApp::CreateInstance() {
         XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME,
         XR_EXT_SPATIAL_CONTAINER_EXTENSION_NAME,
         XR_EXT_SPATIAL_CONTAINER_SELF_RENDERING_EXTENSION_NAME,
+        // The renderer: Dawn presents to an Android Surface, and a GL ES binding creates the session.
+        XR_KHR_ANDROID_SURFACE_SWAPCHAIN_EXTENSION_NAME,
+        XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME,
     };
     for (const char* name : extensions) {
         if (!HasExtension(available, name)) {
@@ -130,10 +123,6 @@ bool XrApp::CreateInstance() {
     hasHandInteraction_ = HasExtension(available, XR_EXT_HAND_INTERACTION_EXTENSION_NAME);
     if (hasHandInteraction_) extensions.push_back(XR_EXT_HAND_INTERACTION_EXTENSION_NAME);
 
-    std::vector<std::string> availableNames;
-    for (const auto& extension : available) availableNames.emplace_back(extension.extensionName);
-    if (!renderer_->SelectInstanceExtensions(availableNames, &extensions)) return false;
-
     XrInstanceCreateInfoAndroidKHR androidInfo{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     androidInfo.applicationVM = vm_;
     androidInfo.applicationActivity = activity_;
@@ -143,42 +132,44 @@ bool XrApp::CreateInstance() {
     std::strncpy(createInfo.applicationInfo.applicationName, "SpatialContainerDemo",
                  XR_MAX_APPLICATION_NAME_SIZE - 1);
     createInfo.applicationInfo.applicationVersion = 1;
-    std::strncpy(createInfo.applicationInfo.engineName, renderer_->Name(), XR_MAX_ENGINE_NAME_SIZE - 1);
+    std::strncpy(createInfo.applicationInfo.engineName, "Dawn", XR_MAX_ENGINE_NAME_SIZE - 1);
     createInfo.applicationInfo.apiVersion = XR_API_VERSION_1_1;
     createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
     createInfo.enabledExtensionNames = extensions.data();
-    XR_CHECK(xrCreateInstance(&createInfo, &instance_));
+    XrInstance instance = XR_NULL_HANDLE;
+    XR_CHECK(xrCreateInstance(&createInfo, &instance));
+    instance_ = XrInstancePtr(instance);
 
-    return LoadFunction(instance_, "xrCreateSpatialContainerEXT", &xrCreateSpatialContainerEXT_) &&
-           LoadFunction(instance_, "xrDestroySpatialContainerEXT", &xrDestroySpatialContainerEXT_) &&
-           LoadFunction(instance_, "xrCreateSpatialContainerSpaceEXT",
+    return LoadFunction(instance_.get(), "xrCreateSpatialContainerEXT", &xrCreateSpatialContainerEXT_) &&
+           LoadFunction(instance_.get(), "xrDestroySpatialContainerEXT", &xrDestroySpatialContainerEXT_) &&
+           LoadFunction(instance_.get(), "xrCreateSpatialContainerSpaceEXT",
                         &xrCreateSpatialContainerSpaceEXT_) &&
-           LoadFunction(instance_, "xrRequestSpatialContainerVisibleEXT",
+           LoadFunction(instance_.get(), "xrRequestSpatialContainerVisibleEXT",
                         &xrRequestSpatialContainerVisibleEXT_) &&
-           LoadFunction(instance_, "xrRequestSpatialContainerBoundsModeEXT",
+           LoadFunction(instance_.get(), "xrRequestSpatialContainerBoundsModeEXT",
                         &xrRequestSpatialContainerBoundsModeEXT_) &&
-           LoadFunction(instance_, "xrGetSpatialContainerBoundsEXT",
+           LoadFunction(instance_.get(), "xrGetSpatialContainerBoundsEXT",
                         &xrGetSpatialContainerBoundsEXT_) &&
-           LoadFunction(instance_, "xrEnumerateSupportedSpatialContainerGraphicsPresentationsEXT",
+           LoadFunction(instance_.get(), "xrEnumerateSupportedSpatialContainerGraphicsPresentationsEXT",
                         &xrEnumerateSupportedSpatialContainerGraphicsPresentationsEXT_) &&
-           LoadFunction(instance_, "xrBeginSpatialContainerRenderingEXT",
+           LoadFunction(instance_.get(), "xrBeginSpatialContainerRenderingEXT",
                         &xrBeginSpatialContainerRenderingEXT_) &&
-           LoadFunction(instance_, "xrEndSpatialContainerRenderingEXT",
+           LoadFunction(instance_.get(), "xrEndSpatialContainerRenderingEXT",
                         &xrEndSpatialContainerRenderingEXT_) &&
-           LoadFunction(instance_, "xrLocateSpatialContainerViewsEXT",
+           LoadFunction(instance_.get(), "xrLocateSpatialContainerViewsEXT",
                         &xrLocateSpatialContainerViewsEXT_);
 }
 
 bool XrApp::InitializeSystem() {
     XrSystemGetInfo systemInfo{XR_TYPE_SYSTEM_GET_INFO};
     systemInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
-    XR_CHECK(xrGetSystem(instance_, &systemInfo, &systemId_));
+    XR_CHECK(xrGetSystem(instance_.get(), &systemInfo, &systemId_));
 
     XrSystemSpatialContainerPropertiesEXT containerProperties{
             XR_TYPE_SYSTEM_SPATIAL_CONTAINER_PROPERTIES_EXT};
     XrSystemProperties systemProperties{XR_TYPE_SYSTEM_PROPERTIES};
     systemProperties.next = &containerProperties;
-    XR_CHECK(xrGetSystemProperties(instance_, systemId_, &systemProperties));
+    XR_CHECK(xrGetSystemProperties(instance_.get(), systemId_, &systemProperties));
     LOGI("System %s: max containers %u, bounded %d, immersive %d", systemProperties.systemName,
          containerProperties.maxSpatialContainerCount, containerProperties.supportsBounded,
          containerProperties.supportsImmersive);
@@ -187,11 +178,11 @@ bool XrApp::InitializeSystem() {
     }
 
     uint32_t count = 0;
-    XR_CHECK(xrEnumerateSupportedSpatialContainerGraphicsPresentationsEXT_(instance_, systemId_, 0,
+    XR_CHECK(xrEnumerateSupportedSpatialContainerGraphicsPresentationsEXT_(instance_.get(), systemId_, 0,
                                                                            &count, nullptr));
     std::vector<XrSpatialContainerGraphicsPresentationEXT> presentations(count);
     XR_CHECK(xrEnumerateSupportedSpatialContainerGraphicsPresentationsEXT_(
-            instance_, systemId_, count, &count, presentations.data()));
+            instance_.get(), systemId_, count, &count, presentations.data()));
     if (std::find(presentations.begin(), presentations.end(),
                   XR_SPATIAL_CONTAINER_GRAPHICS_PRESENTATION_SELF_RENDERING_EXT) ==
         presentations.end()) {
@@ -199,20 +190,20 @@ bool XrApp::InitializeSystem() {
         return false;
     }
 
-    XR_CHECK(xrEnumerateViewConfigurationViews(instance_, systemId_, viewConfigType_, 0, &count,
+    XR_CHECK(xrEnumerateViewConfigurationViews(instance_.get(), systemId_, viewConfigType_, 0, &count,
                                                nullptr));
     configViews_.assign(count, {XR_TYPE_VIEW_CONFIGURATION_VIEW});
-    XR_CHECK(xrEnumerateViewConfigurationViews(instance_, systemId_, viewConfigType_, count,
+    XR_CHECK(xrEnumerateViewConfigurationViews(instance_.get(), systemId_, viewConfigType_, count,
                                                &count, configViews_.data()));
     if (configViews_.size() != 2) {
         LOGE("Expected a stereo view configuration, got %zu views", configViews_.size());
         return false;
     }
 
-    XR_CHECK(xrEnumerateEnvironmentBlendModes(instance_, systemId_, viewConfigType_, 0, &count,
+    XR_CHECK(xrEnumerateEnvironmentBlendModes(instance_.get(), systemId_, viewConfigType_, 0, &count,
                                               nullptr));
     std::vector<XrEnvironmentBlendMode> blendModes(count);
-    XR_CHECK(xrEnumerateEnvironmentBlendModes(instance_, systemId_, viewConfigType_, count, &count,
+    XR_CHECK(xrEnumerateEnvironmentBlendModes(instance_.get(), systemId_, viewConfigType_, count, &count,
                                               blendModes.data()));
     // Prefer modes that keep the real world visible around the container.
     for (XrEnvironmentBlendMode preferred :
@@ -234,7 +225,9 @@ bool XrApp::CreateSession() {
     XrSessionCreateInfo createInfo{XR_TYPE_SESSION_CREATE_INFO};
     createInfo.next = &containersInfo;
     createInfo.systemId = systemId_;
-    XR_CHECK(xrCreateSession(instance_, &createInfo, &session_));
+    XrSession session = XR_NULL_HANDLE;
+    XR_CHECK(xrCreateSession(instance_.get(), &createInfo, &session));
+    session_ = XrSessionPtr(session);
 
     CreateActions();
     return true;
@@ -244,10 +237,12 @@ void XrApp::CreateActions() {
     XrActionSetCreateInfo actionSetInfo{XR_TYPE_ACTION_SET_CREATE_INFO};
     std::strcpy(actionSetInfo.actionSetName, "container");
     std::strcpy(actionSetInfo.localizedActionSetName, "Container");
-    if (XR_FAILED(xrCreateActionSet(instance_, &actionSetInfo, &actionSet_))) return;
+    XrActionSet actionSet = XR_NULL_HANDLE;
+    if (XR_FAILED(xrCreateActionSet(instance_.get(), &actionSetInfo, &actionSet))) return;
+    actionSet_ = XrActionSetPtr(actionSet);
 
-    xrStringToPath(instance_, "/user/hand/left", &handPaths_[0]);
-    xrStringToPath(instance_, "/user/hand/right", &handPaths_[1]);
+    xrStringToPath(instance_.get(), "/user/hand/left", &handPaths_[0]);
+    xrStringToPath(instance_.get(), "/user/hand/right", &handPaths_[1]);
 
     XrActionCreateInfo actionInfo{XR_TYPE_ACTION_CREATE_INFO};
     actionInfo.countSubactionPaths = 2;
@@ -255,22 +250,22 @@ void XrApp::CreateActions() {
     actionInfo.actionType = XR_ACTION_TYPE_BOOLEAN_INPUT;
     std::strcpy(actionInfo.actionName, "select");
     std::strcpy(actionInfo.localizedActionName, "Select");
-    if (XR_FAILED(xrCreateAction(actionSet_, &actionInfo, &selectAction_))) return;
+    if (XR_FAILED(xrCreateAction(actionSet_.get(), &actionInfo, &selectAction_))) return;
     actionInfo.actionType = XR_ACTION_TYPE_POSE_INPUT;
     std::strcpy(actionInfo.actionName, "aim");
     std::strcpy(actionInfo.localizedActionName, "Aim");
-    if (XR_FAILED(xrCreateAction(actionSet_, &actionInfo, &aimAction_))) return;
+    if (XR_FAILED(xrCreateAction(actionSet_.get(), &actionInfo, &aimAction_))) return;
 
     auto suggest = [this](const char* profile, const char* selectComponent) {
         XrPath profilePath;
-        xrStringToPath(instance_, profile, &profilePath);
+        xrStringToPath(instance_.get(), profile, &profilePath);
         std::vector<XrActionSuggestedBinding> bindings;
         for (const char* hand : {"left", "right"}) {
             XrPath select, aim;
-            xrStringToPath(instance_,
+            xrStringToPath(instance_.get(),
                            (std::string("/user/hand/") + hand + "/input/" + selectComponent).c_str(),
                            &select);
-            xrStringToPath(instance_, (std::string("/user/hand/") + hand + "/input/aim/pose").c_str(),
+            xrStringToPath(instance_.get(), (std::string("/user/hand/") + hand + "/input/aim/pose").c_str(),
                            &aim);
             bindings.push_back({selectAction_, select});
             bindings.push_back({aimAction_, aim});
@@ -280,7 +275,7 @@ void XrApp::CreateActions() {
         suggested.interactionProfile = profilePath;
         suggested.countSuggestedBindings = static_cast<uint32_t>(bindings.size());
         suggested.suggestedBindings = bindings.data();
-        if (XR_FAILED(xrSuggestInteractionProfileBindings(instance_, &suggested))) {
+        if (XR_FAILED(xrSuggestInteractionProfileBindings(instance_.get(), &suggested))) {
             LOGE("Bindings rejected for %s", profile);
         }
     };
@@ -294,35 +289,44 @@ void XrApp::CreateActions() {
         spaceInfo.action = aimAction_;
         spaceInfo.subactionPath = handPaths_[hand];
         spaceInfo.poseInActionSpace.orientation.w = 1.0f;
-        xrCreateActionSpace(session_, &spaceInfo, &aimSpaces_[hand]);
+        XrSpace space = XR_NULL_HANDLE;
+        if (XR_SUCCEEDED(xrCreateActionSpace(session_.get(), &spaceInfo, &space))) {
+            aimSpaces_[hand] = XrSpacePtr(space);
+        }
     }
 
+    const XrActionSet actionSets[] = {actionSet_.get()};
     XrSessionActionSetsAttachInfo attachInfo{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
     attachInfo.countActionSets = 1;
-    attachInfo.actionSets = &actionSet_;
-    xrAttachSessionActionSets(session_, &attachInfo);
+    attachInfo.actionSets = actionSets;
+    xrAttachSessionActionSets(session_.get(), &attachInfo);
 }
 
 bool XrApp::CreateContainer(Container& container) {
     XrSpatialContainerCreateInfoEXT createInfo{XR_TYPE_SPATIAL_CONTAINER_CREATE_INFO_EXT};
     createInfo.graphicsPresentation = XR_SPATIAL_CONTAINER_GRAPHICS_PRESENTATION_SELF_RENDERING_EXT;
     createInfo.suggestedBounds = kSuggestedBounds;
-    XR_CHECK(xrCreateSpatialContainerEXT_(session_, &createInfo, &container.handle));
+    XrSpatialContainerEXT handle = XR_NULL_HANDLE;
+    XR_CHECK(xrCreateSpatialContainerEXT_(session_.get(), &createInfo, &handle));
+    container.handle =
+            XrSpatialContainerPtr(handle, XrSpatialContainerDeleter{xrDestroySpatialContainerEXT_});
 
     XrSpatialContainerSpaceCreateInfoEXT spaceInfo{XR_TYPE_SPATIAL_CONTAINER_SPACE_CREATE_INFO_EXT};
-    spaceInfo.spatialContainer = container.handle;
-    XR_CHECK(xrCreateSpatialContainerSpaceEXT_(session_, &spaceInfo, &container.space));
+    spaceInfo.spatialContainer = handle;
+    XrSpace space = XR_NULL_HANDLE;
+    XR_CHECK(xrCreateSpatialContainerSpaceEXT_(session_.get(), &spaceInfo, &space));
+    container.space = XrSpacePtr(space);
 
     // The bounds mode must be set before the container is made visible.
     RequestBoundsMode(container, container.boundsMode);
     XrSpatialContainerVisibleRequestInfoEXT visibleInfo{
             XR_TYPE_SPATIAL_CONTAINER_VISIBLE_REQUEST_INFO_EXT};
     visibleInfo.visible = XR_TRUE;
-    XR_CHECK(xrRequestSpatialContainerVisibleEXT_(container.handle, &visibleInfo));
+    XR_CHECK(xrRequestSpatialContainerVisibleEXT_(handle, &visibleInfo));
 
     XrSpatialContainerBoundsGetInfoEXT boundsInfo{XR_TYPE_SPATIAL_CONTAINER_BOUNDS_GET_INFO_EXT};
     XrSpatialContainerBoundsEXT bounds{XR_TYPE_SPATIAL_CONTAINER_BOUNDS_EXT};
-    if (XR_SUCCEEDED(xrGetSpatialContainerBoundsEXT_(container.handle, &boundsInfo, &bounds))) {
+    if (XR_SUCCEEDED(xrGetSpatialContainerBoundsEXT_(handle, &boundsInfo, &bounds))) {
         container.bounds = bounds.bounds;
         container.infiniteBounds = bounds.infiniteBounds;
     }
@@ -333,23 +337,20 @@ bool XrApp::CreateContainer(Container& container) {
 }
 
 void XrApp::DestroyContainer(Container& container) {
-    if (container.target) container.target->DestroySwapchains();
-    if (container.rendering && xrEndSpatialContainerRenderingEXT_) {
+    container.target.reset();  // Its swapchain first.
+    if (container.rendering) {
         XrSpatialContainerEndInfoEXT endInfo{XR_TYPE_SPATIAL_CONTAINER_END_INFO_EXT};
-        endInfo.spatialContainer = container.handle;
-        xrEndSpatialContainerRenderingEXT_(session_, &endInfo);
+        endInfo.spatialContainer = container.handle.get();
+        xrEndSpatialContainerRenderingEXT_(session_.get(), &endInfo);
         container.rendering = false;
     }
-    if (container.space != XR_NULL_HANDLE) xrDestroySpace(container.space);
-    container.space = XR_NULL_HANDLE;
-    if (container.handle != XR_NULL_HANDLE) xrDestroySpatialContainerEXT_(container.handle);
-    container.handle = XR_NULL_HANDLE;
-    container.target.reset();  // Before the session and the renderer.
+    container.space.reset();
+    container.handle.reset();
 }
 
 XrApp::Container* XrApp::FindContainer(XrSpatialContainerEXT handle) {
     for (auto& container : containers_) {
-        if (container->handle == handle) return container.get();
+        if (container->handle.get() == handle) return container.get();
     }
     return nullptr;
 }
@@ -358,7 +359,7 @@ void XrApp::RequestBoundsMode(Container& container, XrSpatialContainerBoundsMode
     XrSpatialContainerBoundsModeRequestInfoEXT info{
             XR_TYPE_SPATIAL_CONTAINER_BOUNDS_MODE_REQUEST_INFO_EXT};
     info.boundsMode = mode;
-    const XrResult result = xrRequestSpatialContainerBoundsModeEXT_(container.handle, &info);
+    const XrResult result = xrRequestSpatialContainerBoundsModeEXT_(container.handle.get(), &info);
     LOGI("[C%d] Requested bounds mode %s: %d", container.id,
          mode == XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT ? "immersive" : "bounded", result);
 }
@@ -371,7 +372,7 @@ void XrApp::ToggleBoundsMode(Container& container) {
 
 void XrApp::PollEvents(bool* exitRequested) {
     XrEventDataBuffer event{XR_TYPE_EVENT_DATA_BUFFER};
-    while (xrPollEvent(instance_, &event) == XR_SUCCESS) {
+    while (xrPollEvent(instance_.get(), &event) == XR_SUCCESS) {
         switch (event.type) {
             case XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED: {
                 const auto& changed = *reinterpret_cast<XrEventDataSessionStateChanged*>(&event);
@@ -508,34 +509,34 @@ bool XrApp::AimHitsToggleCube(const Container& container, const XrPosef& aim) co
 
 void XrApp::PollActions(XrTime now) {
     for (auto& container : containers_) container->toggleHovered = false;
-    if (toggleRequested_.exchange(false) && !containers_.empty() &&
-        containers_.front()->handle != XR_NULL_HANDLE) {
+    if (toggleRequested_.exchange(false) && !containers_.empty() && containers_.front()->handle) {
         LOGI("Toggle requested from the Compose panel");
         ToggleBoundsMode(*containers_.front());
     }
-    if (actionSet_ == XR_NULL_HANDLE || selectAction_ == XR_NULL_HANDLE) return;
-    const XrActiveActionSet activeSet{actionSet_, XR_NULL_PATH};
+    if (!actionSet_ || selectAction_ == XR_NULL_HANDLE) return;
+    const XrActiveActionSet activeSet{actionSet_.get(), XR_NULL_PATH};
     XrActionsSyncInfo syncInfo{XR_TYPE_ACTIONS_SYNC_INFO};
     syncInfo.countActiveActionSets = 1;
     syncInfo.activeActionSets = &activeSet;
-    if (XR_FAILED(xrSyncActions(session_, &syncInfo))) return;
+    if (XR_FAILED(xrSyncActions(session_.get(), &syncInfo))) return;
 
     for (int hand = 0; hand < 2; ++hand) {
-        if (aimSpaces_[hand] == XR_NULL_HANDLE) continue;
+        if (!aimSpaces_[hand]) continue;
         XrActionStateGetInfo getInfo{XR_TYPE_ACTION_STATE_GET_INFO};
         getInfo.action = selectAction_;
         getInfo.subactionPath = handPaths_[hand];
         XrActionStateBoolean state{XR_TYPE_ACTION_STATE_BOOLEAN};
-        const bool pressed = XR_SUCCEEDED(xrGetActionStateBoolean(session_, &getInfo, &state)) &&
+        const bool pressed = XR_SUCCEEDED(xrGetActionStateBoolean(session_.get(), &getInfo, &state)) &&
                              state.isActive && state.changedSinceLastSync && state.currentState;
 
         // The aim ray is tested in each container's own space, against that container's cube.
         for (auto& container : containers_) {
-            if (container->space == XR_NULL_HANDLE) continue;
+            if (!container->space) continue;
             XrSpaceLocation location{XR_TYPE_SPACE_LOCATION};
             constexpr XrSpaceLocationFlags kValid =
                     XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-            if (XR_FAILED(xrLocateSpace(aimSpaces_[hand], container->space, now, &location)) ||
+            if (XR_FAILED(xrLocateSpace(aimSpaces_[hand].get(), container->space.get(), now,
+                                        &location)) ||
                 (location.locationFlags & kValid) != kValid ||
                 !AimHitsToggleCube(*container, location.pose)) {
                 continue;
@@ -554,19 +555,19 @@ void XrApp::PollActions(XrTime now) {
 }
 
 void XrApp::UpdateRenderingState(Container& c) {
-    if (c.handle == XR_NULL_HANDLE) return;
+    if (!c.handle) return;
     if (c.visible && !c.rendering) {
         XrSpatialContainerBeginInfoEXT beginInfo{XR_TYPE_SPATIAL_CONTAINER_BEGIN_INFO_EXT};
-        beginInfo.spatialContainer = c.handle;
+        beginInfo.spatialContainer = c.handle.get();
         beginInfo.primaryViewConfigurationType = viewConfigType_;
-        if (XR_SUCCEEDED(xrBeginSpatialContainerRenderingEXT_(session_, &beginInfo))) {
+        if (XR_SUCCEEDED(xrBeginSpatialContainerRenderingEXT_(session_.get(), &beginInfo))) {
             c.rendering = true;
             LOGI("[C%d] Container rendering started", c.id);
         }
     } else if (!c.visible && c.rendering) {
         XrSpatialContainerEndInfoEXT endInfo{XR_TYPE_SPATIAL_CONTAINER_END_INFO_EXT};
-        endInfo.spatialContainer = c.handle;
-        xrEndSpatialContainerRenderingEXT_(session_, &endInfo);
+        endInfo.spatialContainer = c.handle.get();
+        xrEndSpatialContainerRenderingEXT_(session_.get(), &endInfo);
         c.rendering = false;
         LOGI("[C%d] Container rendering stopped", c.id);
     }
@@ -575,7 +576,7 @@ void XrApp::UpdateRenderingState(Container& c) {
         // The activity only goes away once the user has closed every container.
         const bool allClosed =
                 std::all_of(containers_.begin(), containers_.end(),
-                            [](const auto& other) { return other->handle == XR_NULL_HANDLE; });
+                            [](const auto& other) { return !other->handle; });
         if (allClosed) {
             LOGI("All containers closed, finishing the activity");
             jclass cls = env_->GetObjectClass(activity_);
@@ -588,8 +589,8 @@ void XrApp::UpdateRenderingState(Container& c) {
 bool XrApp::RenderContainer(Container& c, XrTime displayTime, ContainerSubmission* out) {
     XrSpatialContainerViewLocateInfoEXT viewLocateInfo{XR_TYPE_SPATIAL_CONTAINER_VIEW_LOCATE_INFO_EXT};
     viewLocateInfo.viewConfigurationType = viewConfigType_;
-    viewLocateInfo.space = c.space;
-    viewLocateInfo.spatialContainer = c.handle;
+    viewLocateInfo.space = c.space.get();
+    viewLocateInfo.spatialContainer = c.handle.get();
     XrSpatialContainerViewsLocateInfoEXT locateInfo{XR_TYPE_SPATIAL_CONTAINER_VIEWS_LOCATE_INFO_EXT};
     locateInfo.displayTime = displayTime;
     locateInfo.viewLocateInfoCount = 1;
@@ -602,7 +603,7 @@ bool XrApp::RenderContainer(Container& c, XrTime displayTime, ContainerSubmissio
     // frameState.shouldRender is not used: with spatial containers the session stays IDLE
     // (it is never begun), so the per-container shouldSubmitLayers decides instead.
     const XrResult locateResult =
-            xrLocateSpatialContainerViewsEXT_(session_, &locateInfo, 1, &viewState, 2, views);
+            xrLocateSpatialContainerViewsEXT_(session_.get(), &locateInfo, 1, &viewState, 2, views);
     const bool canSubmit = XR_SUCCEEDED(locateResult) && viewState.shouldSubmitLayers &&
                            (viewState.viewStateFlags & kPoseValid) == kPoseValid;
     if (canSubmit != c.lastCanSubmit) {
@@ -620,7 +621,7 @@ bool XrApp::RenderContainer(Container& c, XrTime displayTime, ContainerSubmissio
         eyeWidth = configViews_[0].recommendedImageRectWidth;
         eyeHeight = configViews_[0].recommendedImageRectHeight;
     }
-    if (!c.target->EnsureSwapchains(session_, eyeWidth, eyeHeight)) return false;
+    if (!c.target->EnsureSwapchains(session_.get(), eyeWidth, eyeHeight)) return false;
 
     SceneInput input{};
     input.timeSeconds = static_cast<float>(displayTime % 60'000'000'000LL) * 1e-9f;
@@ -647,7 +648,7 @@ bool XrApp::RenderContainer(Container& c, XrTime displayTime, ContainerSubmissio
     out->viewConfig.viewConfigurationType = viewConfigType_;
     out->projection.next = &out->viewConfig;
     out->projection.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-    out->projection.space = c.space;
+    out->projection.space = c.space.get();
     out->projection.viewCount = 2;
     out->projection.views = out->views;
     out->layer = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&out->projection);
@@ -657,13 +658,13 @@ bool XrApp::RenderContainer(Container& c, XrTime displayTime, ContainerSubmissio
 void XrApp::RenderFrame() {
     XrFrameWaitInfo waitInfo{XR_TYPE_FRAME_WAIT_INFO};
     XrFrameState frameState{XR_TYPE_FRAME_STATE};
-    if (XR_FAILED(xrWaitFrame(session_, &waitInfo, &frameState))) return;
+    if (XR_FAILED(xrWaitFrame(session_.get(), &waitInfo, &frameState))) return;
 
     PollActions(frameState.predictedDisplayTime);
     for (auto& container : containers_) UpdateRenderingState(*container);
 
     XrFrameBeginInfo beginInfo{XR_TYPE_FRAME_BEGIN_INFO};
-    if (XR_FAILED(xrBeginFrame(session_, &beginInfo))) return;
+    if (XR_FAILED(xrBeginFrame(session_.get(), &beginInfo))) return;
 
     // One XrSpatialContainerLayerEXT per rendering container, all submitted by a single xrEndFrame.
     ContainerSubmission submissions[kContainerCount];
@@ -680,7 +681,7 @@ void XrApp::RenderFrame() {
         XrSpatialContainerLayerEXT& layer = containerLayers[containerLayerCount++];
         layer = {XR_TYPE_SPATIAL_CONTAINER_LAYER_EXT};
         layer.next = &submission.clipping;
-        layer.spatialContainer = c.handle;
+        layer.spatialContainer = c.handle.get();
         layer.retainPreviousSubmission = hasLayer ? XR_FALSE : XR_TRUE;
         layer.layerCount = hasLayer ? 1 : 0;
         layer.layers = hasLayer ? &submission.layer : nullptr;
@@ -696,6 +697,6 @@ void XrApp::RenderFrame() {
     endInfo.displayTime = frameState.predictedDisplayTime;
     endInfo.environmentBlendMode = blendMode_;
     endInfo.layerCount = 0;  // Container content is submitted through containerEndInfo.
-    const XrResult result = xrEndFrame(session_, &endInfo);
+    const XrResult result = xrEndFrame(session_.get(), &endInfo);
     if (XR_FAILED(result)) LOGE("xrEndFrame failed: %d", result);
 }

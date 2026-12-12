@@ -16,15 +16,16 @@
 
 #pragma once
 
+#include <EGL/egl.h>
 #include <jni.h>
-
-#include <atomic>
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 
+#include <atomic>
 #include <memory>
 #include <vector>
 
+#include "handle_ptr.h"
 #include "renderer.h"
 
 // Owns the OpenXR instance/session and several self-rendering Spatial Containers showing the same
@@ -34,9 +35,10 @@ public:
     // Number of containers created at start (identical content, different accent colours).
     static constexpr int kContainerCount = 2;
 
-    XrApp(JavaVM* vm, jobject activity, Renderer::Backend backend)
-        : vm_(vm), activity_(activity), backend_(backend) {}
+    XrApp(JavaVM* vm, jobject activity) : vm_(vm), activity_(activity) {}
     ~XrApp();
+    XrApp(const XrApp&) = delete;
+    XrApp& operator=(const XrApp&) = delete;
 
     bool Initialize();
     // Processes OpenXR events. Sets *exitRequested when the app should quit.
@@ -46,15 +48,15 @@ public:
     void RequestToggle() { toggleRequested_ = true; }
     bool IsImmersive() const { return immersive_; }
     void RenderFrame();
-    const char* RendererName() const { return renderer_ ? renderer_->Name() : "none"; }
 
 private:
-    // One spatial container and its per-container state.
+    // One spatial container and its per-container state. Members are destroyed in reverse order:
+    // the render target (swapchain), the container's space, then the container.
     struct Container {
         int id = 0;  // 1-based, used in logs.
         float accent[3] = {1.0f, 1.0f, 1.0f};
-        XrSpatialContainerEXT handle = XR_NULL_HANDLE;
-        XrSpace space = XR_NULL_HANDLE;
+        XrSpatialContainerPtr handle;
+        XrSpacePtr space;
         std::unique_ptr<RenderTarget> target;
         bool visible = false;
         bool interactable = false;
@@ -105,14 +107,10 @@ private:
 
     JavaVM* vm_;
     jobject activity_;  // Global ref owned by the caller.
-    Renderer::Backend backend_;
     std::atomic<bool> toggleRequested_{false};
     std::atomic<bool> immersive_{false};  // Mirrors the first container, for the UI.
-    JNIEnv* env_ = nullptr;
 
-    XrInstance instance_ = XR_NULL_HANDLE;
     XrSystemId systemId_ = XR_NULL_SYSTEM_ID;
-    XrSession session_ = XR_NULL_HANDLE;
     XrSessionState sessionState_ = XR_SESSION_STATE_UNKNOWN;
     bool sessionRunning_ = false;
     XrEnvironmentBlendMode blendMode_ = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
@@ -122,15 +120,22 @@ private:
     // Initial bounds mode of new containers (immersive if the system has no bounded mode).
     XrSpatialContainerBoundsModeEXT initialBoundsMode_ = XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT;
 
-    std::vector<std::unique_ptr<Container>> containers_;
-
-    XrActionSet actionSet_ = XR_NULL_HANDLE;
+    // Actions belong to actionSet_ and are destroyed with it.
     XrAction selectAction_ = XR_NULL_HANDLE;
     XrAction aimAction_ = XR_NULL_HANDLE;
     XrPath handPaths_[2] = {XR_NULL_PATH, XR_NULL_PATH};
-    XrSpace aimSpaces_[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
 
+    // Owned objects. Members are destroyed in reverse declaration order, so the order below is
+    // the teardown order read bottom-up: containers (and their swapchains), the aim spaces and
+    // action set, the session, the GPU device (after the session that used it), the instance,
+    // and last the thread's JNI attachment (global refs are deleted through it until then).
+    AttachedJniEnvPtr env_;
+    XrInstancePtr instance_;
     std::unique_ptr<Renderer> renderer_;
+    XrSessionPtr session_;
+    XrActionSetPtr actionSet_;
+    XrSpacePtr aimSpaces_[2];
+    std::vector<std::unique_ptr<Container>> containers_;
 
     PFN_xrCreateSpatialContainerEXT xrCreateSpatialContainerEXT_ = nullptr;
     PFN_xrDestroySpatialContainerEXT xrDestroySpatialContainerEXT_ = nullptr;

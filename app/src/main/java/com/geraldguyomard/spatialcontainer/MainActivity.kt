@@ -34,7 +34,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -47,10 +46,7 @@ import androidx.xr.compose.subspace.layout.height
 import androidx.xr.compose.subspace.layout.movable
 import androidx.xr.compose.subspace.layout.resizable
 import androidx.xr.compose.subspace.layout.width
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -81,14 +77,10 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun ControlPanel() {
     var immersive by remember { mutableStateOf(false) }
-    var backend by remember { mutableStateOf(ContainerRenderer.Backend.WEBGPU) }
-    var switching by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     // The mode is owned by the native container; poll it so the panel follows system changes too.
     LaunchedEffect(Unit) {
         while (true) {
             immersive = ContainerRenderer.isImmersive()
-            backend = ContainerRenderer.backend()
             delay(200)
         }
     }
@@ -102,27 +94,7 @@ private fun ControlPanel() {
             Button(onClick = { ContainerRenderer.toggleBoundsMode() }) {
                 Text(if (immersive) "Switch to bounded" else "Switch to immersive")
             }
-            Text(
-                "Renderer: ${backend.label}" +
-                    if (backend == ContainerRenderer.Backend.VULKAN) " (with layer depth)" else "",
-            )
-            val other =
-                if (backend == ContainerRenderer.Backend.WEBGPU) ContainerRenderer.Backend.VULKAN
-                else ContainerRenderer.Backend.WEBGPU
-            Button(
-                enabled = !switching,
-                onClick = {
-                    switching = true
-                    scope.launch {
-                        // Recreates the OpenXR session: keep it off the main thread.
-                        withContext(Dispatchers.Default) { ContainerRenderer.setBackend(other) }
-                        backend = ContainerRenderer.backend()
-                        switching = false
-                    }
-                },
-            ) {
-                Text(if (switching) "Switching…" else "Switch to ${other.label}")
-            }
+            Text("Rendered with WebGPU (Dawn)")
         }
     }
 }

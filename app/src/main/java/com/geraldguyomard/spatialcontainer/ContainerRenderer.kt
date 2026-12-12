@@ -23,16 +23,10 @@ import android.util.Log
 const val LogTag = "SCDemo"
 
 /**
- * Native OpenXR spatial container, rendered with WebGPU (Dawn) or directly with Vulkan. It runs its
- * own frame loop on a native thread, next to the activity's Compose XR UI.
+ * Native OpenXR spatial containers, rendered with WebGPU (Dawn). They run their own frame loop on
+ * a native thread, next to the activity's Compose XR UI.
  */
 object ContainerRenderer {
-    /** Rendering backend; values match Renderer::Backend in renderer.h. */
-    enum class Backend(val label: String) {
-        WEBGPU("WebGPU"),
-        VULKAN("Vulkan"),
-    }
-
     init {
         System.loadLibrary("spatialcontainer")
     }
@@ -55,17 +49,6 @@ object ContainerRenderer {
         nativeToggleBoundsMode()
     }
 
-    /**
-     * Switches the rendering backend. This recreates the OpenXR session and the container, and
-     * blocks until the old one is torn down: call it off the main thread.
-     */
-    fun setBackend(backend: Backend) {
-        Log.i(LogTag, "Switching renderer to ${backend.label}")
-        nativeSetBackend(backend.ordinal)
-    }
-
-    fun backend(): Backend = Backend.entries[nativeGetBackend()]
-
     /** Whether the runtime has confirmed immersive mode for the container. */
     fun isImmersive(): Boolean = nativeIsImmersive()
 
@@ -73,6 +56,4 @@ object ContainerRenderer {
     private external fun nativeStop()
     private external fun nativeToggleBoundsMode()
     private external fun nativeIsImmersive(): Boolean
-    private external fun nativeSetBackend(backend: Int)
-    private external fun nativeGetBackend(): Int
 }

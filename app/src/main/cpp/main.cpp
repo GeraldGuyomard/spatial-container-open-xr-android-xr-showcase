@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-// Spatial Container demo: a self-rendering OpenXR spatial container whose content is drawn with
-// WebGPU (Dawn) or Vulkan, driven from a Kotlin activity that also shows a Compose XR SpatialPanel. The
-// OpenXR frame loop runs on its own thread. Aim at the white cube and pinch, or press the panel's
+// Spatial Container demo: self-rendering OpenXR spatial containers whose content is drawn with
+// WebGPU (Dawn), driven from a Kotlin activity that also shows a Compose XR SpatialPanel. The
+// OpenXR frame loop runs on its own thread. Aim at a white cube and pinch, or press the panel's
 // button, to toggle between bounded and immersive modes.
 
 #include <jni.h>
@@ -26,22 +26,22 @@
 #include <mutex>
 #include <thread>
 
+#include "handle_ptr.h"
 #include "log.h"
 #include "xr_app.h"
 
 namespace {
 
 JavaVM* gVm = nullptr;
-jobject gActivity = nullptr;
+GlobalRefPtr gActivity;
 std::thread gThread;
 std::atomic<bool> gStop{false};
-std::atomic<int> gBackend{static_cast<int>(Renderer::Backend::kWebGpu)};
-std::mutex gLifecycleMutex;  // Serializes start/stop/switch (switch runs off the UI thread).
+std::mutex gLifecycleMutex;  // Serializes start and stop.
 std::mutex gAppMutex;
 XrApp* gApp = nullptr;  // Guarded by gAppMutex; owned by the render thread.
 
-void RenderLoop(Renderer::Backend backend) {
-    XrApp xrApp(gVm, gActivity, backend);
+void RenderLoop() {
+    XrApp xrApp(gVm, gActivity.get());
     if (!xrApp.Initialize()) {
         LOGE("Initialization failed");
         return;
@@ -64,11 +64,6 @@ void RenderLoop(Renderer::Backend backend) {
     // xrApp is destroyed here, on the thread that created it.
 }
 
-void StartLoop() {
-    gStop = false;
-    gThread = std::thread(RenderLoop, static_cast<Renderer::Backend>(gBackend.load()));
-}
-
 void StopLoop() {
     gStop = true;
     if (gThread.joinable()) gThread.join();
@@ -81,37 +76,16 @@ Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeStart(JNIEnv* e
     std::lock_guard<std::mutex> lock(gLifecycleMutex);
     if (gThread.joinable()) return;
     env->GetJavaVM(&gVm);
-    gActivity = env->NewGlobalRef(activity);
-    StartLoop();
+    gActivity = GlobalRefPtr(env->NewGlobalRef(activity), GlobalRefDeleter{gVm});
+    gStop = false;
+    gThread = std::thread(RenderLoop);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeStop(JNIEnv* env, jobject) {
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeStop(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(gLifecycleMutex);
     StopLoop();
-    if (gActivity != nullptr) {
-        env->DeleteGlobalRef(gActivity);
-        gActivity = nullptr;
-    }
-}
-
-// The graphics binding is fixed when the OpenXR session is created, so switching backend tears down
-// the whole OpenXR app (session and container) and starts a new one with the other renderer.
-// Blocks until the old session is torn down: call it off the UI thread.
-extern "C" JNIEXPORT void JNICALL
-Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeSetBackend(JNIEnv*, jobject, jint backend) {
-    std::lock_guard<std::mutex> lock(gLifecycleMutex);
-    if (backend == gBackend) return;
-    gBackend = backend;
-    if (gActivity == nullptr) return;  // Not started yet: used on the next start.
-    LOGI("Switching renderer: restarting the OpenXR session");
-    StopLoop();
-    StartLoop();
-}
-
-extern "C" JNIEXPORT jint JNICALL
-Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetBackend(JNIEnv*, jobject) {
-    return gBackend;
+    gActivity.reset();
 }
 
 extern "C" JNIEXPORT void JNICALL

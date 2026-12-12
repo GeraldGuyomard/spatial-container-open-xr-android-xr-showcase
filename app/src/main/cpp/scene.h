@@ -16,9 +16,8 @@
 
 #pragma once
 
-// Backend-independent scene: geometry, per-frame animation, eye matrices and the per-draw uniform
-// bytes. Every renderer uploads the same data and draws the same slots, so the backends only differ
-// in how they talk to the GPU.
+// The scene, independent of the GPU: geometry, per-frame animation, eye matrices and the per-draw
+// uniform bytes that the renderer uploads.
 
 #include <openxr/openxr.h>
 
@@ -27,7 +26,7 @@
 
 #include "xr_math.h"
 
-// Clip planes shared by the projection matrices and the layer depth info.
+// Clip planes of the projection matrices.
 constexpr float kNearZ = 0.05f;
 constexpr float kFarZ = 100.0f;
 

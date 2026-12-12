@@ -1,16 +1,12 @@
 # OpenXR Spatial Container on Android XR — showcase
 
 A native Android XR sample that renders 3D content inside an **OpenXR spatial container**
-(`XR_EXT_spatial_container`) next to **Jetpack Compose for XR** panels. You can render it with
-either of two GPU backends and switch between them while the app runs:
-
-- **WebGPU** through [Dawn](https://dawn.googlesource.com/dawn), into an Android surface swapchain.
-- **Vulkan** directly, through `XR_KHR_vulkan_enable2`, with runtime-owned colour and depth swapchains
-  and `XR_KHR_composition_layer_depth`.
+(`XR_EXT_spatial_container`) next to **Jetpack Compose for XR** panels. It renders with **WebGPU**
+through [Dawn](https://dawn.googlesource.com/dawn), into an Android surface swapchain.
 
 The scene is a rotating cube and the container's bounds as a wireframe. A white cube switches the
 container between **bounded** and **immersive** mode when you point at it and pinch. A Compose XR
-panel shows the current mode and backend and has buttons for both switches.
+panel shows the current mode and has a button to switch it.
 
 ![The OpenXR spatial container (rotating cube, bounds wireframe, white toggle cube) next to the Compose XR control panel](docs/images/side-by-side.webp)
 
@@ -38,9 +34,13 @@ Results on the XREAL Aura:
 ## Requirements
 
 - An Android XR device that supports `XR_EXT_spatial_container`. It was tested on the XREAL Aura.
-- Android Studio with the NDK and CMake 3.31.6. `glslc` comes from the NDK's `shader-tools`.
-- Git and Python 3. The first native build clones Dawn (`chromium/7999`, about 700 MB) and the few
-  third-party libraries it needs into `app/third_party/`. Later builds reuse that checkout.
+- Android Studio with the NDK and CMake 3.31.6.
+- Git and Python 3. The first native build clones Dawn (`chromium/7999`) and the few third-party
+  libraries it needs into `app/third_party/`, about 210 MB on disk (down from about 700 MB). The clone is shallow and
+  sparse: it skips Dawn's test data and anything else the build doesn't read, and Dawn's tests,
+  benchmarks, fuzzers and tools are not built. Later builds reuse that checkout. A checkout made
+  by an older version of this project is reused as is; delete `app/third_party/dawn` to get the
+  smaller one.
 
 ## Build and run
 
@@ -58,7 +58,7 @@ adb logcat -s SCDemo
 
 ```
 MainActivity (Compose XR, Full Space Managed)
- ├─ SpatialPanel            → ControlPanel: bounds mode + renderer toggles
+ ├─ SpatialPanel            → ControlPanel: bounds mode toggle
  └─ SpatialActivityPanel    → ContainerActivity (1×1 dp, hidden)
                                 └─ native render thread: XrApp + Renderer
 ```
@@ -68,21 +68,22 @@ MainActivity (Compose XR, Full Space Managed)
   Compose XR activity. It hosts `ContainerActivity` in a `SpatialActivityPanel`, and that activity
   runs the OpenXR container.
 - **`XrApp`** ([`xr_app.cpp`](app/src/main/cpp/xr_app.cpp)) owns the OpenXR instance, session,
-  container, input actions and frame loop. The session is never begun: frames follow
+  containers, input actions and frame loop. The session is never begun: frames follow
   `XR_EXT_spatial_container_self_rendering` and `shouldSubmitLayers`.
-- **`Renderer`** ([`renderer.h`](app/src/main/cpp/renderer.h)) is the backend interface. It owns the
-  GPU device, the graphics binding and the swapchains. The graphics binding is fixed when the
-  session is created, so switching backend restarts the session.
-  - [`webgpu_renderer.cpp`](app/src/main/cpp/webgpu_renderer.cpp) uses Dawn on Vulkan, rendering
-    into an `XR_KHR_android_surface_swapchain`. OpenXR needs a GL ES binding to create the session,
-    so a small EGL pbuffer context supplies it. Surface swapchains only carry colour, so this
-    backend has no layer depth.
-  - [`vulkan_renderer.cpp`](app/src/main/cpp/vulkan_renderer.cpp) uses Vulkan 1.1 with colour and
-    depth swapchains. It chains `XrCompositionLayerDepthInfoKHR` to every projection view.
-- **Shared scene** ([`scene.cpp`](app/src/main/cpp/scene.cpp)): geometry, animation, eye matrices
-  and uniform packing. Both backends upload the same bytes and draw the same slots. WGSL shaders live
-  in the WebGPU renderer. Their GLSL equivalents are in [`shaders/`](app/src/main/cpp/shaders) and
-  are compiled to SPIR-V at build time.
+- **`Renderer`** and **`RenderTarget`** ([`renderer.h`](app/src/main/cpp/renderer.h),
+  [`renderer.cpp`](app/src/main/cpp/renderer.cpp)) render with WebGPU through Dawn, which runs on
+  Vulkan. `Renderer` owns the device, the pipelines and the shared geometry; each container gets a
+  `RenderTarget` with its own `XR_KHR_android_surface_swapchain` that Dawn presents to. OpenXR
+  needs a GL ES binding to create the session, so a small EGL pbuffer context supplies it and never
+  draws. Surface swapchains only carry colour, so no layer depth is submitted. The WGSL shaders are
+  in `renderer.cpp`.
+- **Scene** ([`scene.cpp`](app/src/main/cpp/scene.cpp)): geometry, animation, eye matrices and
+  uniform packing, independent of the GPU.
+- **Ownership.** Dawn's C++ objects (`wgpu::Device`, `wgpu::Buffer`, …) are reference-counted
+  and release themselves. OpenXR, EGL, Android and JNI handles are held in `std::unique_ptr`
+  aliases with the matching deleter (`XrSessionPtr`, `XrSpacePtr`, `EglContextPtr`, …, in
+  [`handle_ptr.h`](app/src/main/cpp/handle_ptr.h)), so nothing is destroyed by hand. Teardown
+  order follows the order members are declared in.
 
 ## Occlusion with Compose XR panels (fixed by a firmware update)
 
@@ -95,7 +96,7 @@ container now hides the container's content behind it. The app needed no change.
 
 *Earlier firmware: the Compose XR panel is in front of the container, closer to the viewer, yet the
 cube, the white toggle cube and the wireframe were drawn over it, covering its "Switch to Vulkan"
-button.*
+button (the app could switch between WebGPU and Vulkan then).*
 
 At the time, we checked that our depth submission wasn't at fault. The overdraw happened with
 both backends:
@@ -105,7 +106,7 @@ both backends:
 | WebGPU (Dawn) | Android surface swapchain, colour only | not submitted |
 | Vulkan | runtime-owned colour (`R8G8B8A8_UNORM`) and depth (`D32_SFLOAT`) | submitted on every frame (near 0.05 m, far 100 m) |
 
-The table is kept as a record. If you're on older firmware and see the overdraw, update the
+The table is kept as a record; the Vulkan backend has since been removed. If you're on older firmware and see the overdraw, update the
 device, or place Compose XR panels beside the container rather than in front of it.
 
 ## License
