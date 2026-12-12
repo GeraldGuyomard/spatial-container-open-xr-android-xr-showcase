@@ -15,8 +15,7 @@ panel shows the current mode and backend and has buttons for both switches.
 ![The OpenXR spatial container (rotating cube, bounds wireframe, white toggle cube) next to the Compose XR control panel](docs/images/side-by-side.webp)
 
 *The OpenXR spatial container in bounded mode, next to the Compose XR control panel, on an XREAL
-Aura. Both render correctly when they don't overlap. (This screenshot predates the second
-container.)*
+Aura. (This screenshot predates the second container.)*
 
 ### Two containers
 
@@ -32,8 +31,7 @@ Logs are prefixed `[C1]` and `[C2]`.
 Results on the XREAL Aura:
 
 - **Containers are ordered correctly against each other.** When two bounded containers overlap,
-  the one closer to the viewer hides the one behind it. So it's the ordering against **Compose XR
-  panels** that fails (see [Known limitation](#known-limitation)), not ordering between containers.
+  the one closer to the viewer hides the one behind it.
 - **Only one container is shown in immersive mode.** When a container switches to immersive, the
   other one stops being rendered.
 
@@ -86,32 +84,29 @@ MainActivity (Compose XR, Full Space Managed)
   in the WebGPU renderer. Their GLSL equivalents are in [`shaders/`](app/src/main/cpp/shaders) and
   are compiled to SPIR-V at build time.
 
-## Known limitation
+## Occlusion with Compose XR panels (fixed by a firmware update)
 
-The Android XR compositor draws the spatial container **over** Compose XR panels whatever their
-distance. Two spatial containers, however, are ordered correctly against each other (see
-[Two containers](#two-containers)).
+On earlier XREAL Aura firmware, the compositor drew the spatial container **over** Compose XR panels
+whatever their distance, even though two containers were ordered correctly against each other.
+**After a firmware update, depth occlusion is respected:** a Compose XR panel in front of the
+container now hides the container's content behind it. The app needed no change.
 
-![The Compose XR panel is closer to the viewer than the container, yet the cube, the toggle cube and the bounds wireframe are drawn over it](docs/images/occlusion-limitation.webp)
+![Earlier firmware: the Compose XR panel is closer to the viewer than the container, yet the cube, the toggle cube and the bounds wireframe are drawn over it](docs/images/occlusion-limitation.webp)
 
-*Here the Compose XR panel is in front of the container, closer to the viewer. It should hide the
-lower part of the cube, the white toggle cube and the wireframe. All three are drawn over the panel,
-which covers its "Switch to Vulkan" button.*
+*Earlier firmware: the Compose XR panel is in front of the container, closer to the viewer, yet the
+cube, the white toggle cube and the wireframe were drawn over it, covering its "Switch to Vulkan"
+button.*
 
-The compositor doesn't use depth to sort the container's layer against system panels. It always
-puts the container's layer on top. We checked whether our depth submission was at fault:
+At the time, we checked that our depth submission wasn't at fault. The overdraw happened with
+both backends:
 
-| Backend | Swapchains | Layer depth (`XR_KHR_composition_layer_depth`) | Panel in front of the container |
-|---|---|---|---|
-| WebGPU (Dawn) | Android surface swapchain, colour only | not submitted | overdrawn by the container |
-| Vulkan | runtime-owned colour (`R8G8B8A8_UNORM`) and depth (`D32_SFLOAT`) | submitted on every frame (near 0.05 m, far 100 m) | overdrawn by the container |
+| Backend | Swapchains | Layer depth (`XR_KHR_composition_layer_depth`) |
+|---|---|---|
+| WebGPU (Dawn) | Android surface swapchain, colour only | not submitted |
+| Vulkan | runtime-owned colour (`R8G8B8A8_UNORM`) and depth (`D32_SFLOAT`) | submitted on every frame (near 0.05 m, far 100 m) |
 
-The Vulkan backend submits depth exactly as the OpenXR specification describes, and the result is
-the same as without depth. So the cause is on the platform side, not in the app. Until the platform
-fixes it:
-
-- Place Compose XR panels **beside** the container, not in front of it, as in the first screenshot.
-- Or draw the UI inside the container yourself, so it is depth-tested with the 3D content.
+The table is kept as a record. If you're on older firmware and see the overdraw, update the
+device, or place Compose XR panels beside the container rather than in front of it.
 
 ## License
 
