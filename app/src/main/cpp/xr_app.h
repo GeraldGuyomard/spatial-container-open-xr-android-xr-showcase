@@ -65,11 +65,6 @@ private:
         XrSpatialContainerBoundsModeEXT boundsMode = XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT;
         XrExtent3Df bounds = {0.6f, 0.6f, 0.6f};
         bool infiniteBounds = false;
-        // Last values logged for BOUNDS_CHANGED, to skip repeated identical events.
-        XrExtent3Df lastLoggedBounds = {0, 0, 0};
-        XrSpatialContainerBoundsModeEXT lastLoggedBoundsMode =
-                XR_SPATIAL_CONTAINER_BOUNDS_MODE_MAX_ENUM_EXT;
-        bool lastLoggedInfinite = false;
 
         bool Immersive() const {
             return boundsMode == XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT;

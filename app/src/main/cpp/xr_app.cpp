@@ -442,23 +442,17 @@ void XrApp::HandleContainerEvent(const XrEventDataBuffer& event) {
         case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_BOUNDS_CHANGED_EXT: {
             const auto& changed =
                     *reinterpret_cast<const XrEventDataSpatialContainerBoundsChangedEXT*>(&event);
+            // The runtime sends this event repeatedly while the container moves or is resized:
+            // only log when the bounds mode switches.
+            if (changed.boundsMode != c.boundsMode) {
+                LOGI("[C%d] Bounds mode: %s", c.id,
+                     changed.boundsMode == XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT ? "bounded"
+                                                                                     : "immersive");
+            }
             c.bounds = changed.bounds;
             c.infiniteBounds = changed.infiniteBounds == XR_TRUE;
             c.boundsMode = changed.boundsMode;
             if (&c == containers_.front().get()) immersive_ = c.Immersive();
-            // The runtime repeats this event while the container moves; log real changes only.
-            constexpr float kLogEpsilon = 0.005f;  // 5 mm
-            if (c.boundsMode != c.lastLoggedBoundsMode || c.infiniteBounds != c.lastLoggedInfinite ||
-                std::fabs(c.bounds.width - c.lastLoggedBounds.width) > kLogEpsilon ||
-                std::fabs(c.bounds.height - c.lastLoggedBounds.height) > kLogEpsilon ||
-                std::fabs(c.bounds.depth - c.lastLoggedBounds.depth) > kLogEpsilon) {
-                LOGI("[C%d] Bounds changed: mode %d, %.2f x %.2f x %.2f m, infinite %d", c.id,
-                     c.boundsMode, c.bounds.width, c.bounds.height, c.bounds.depth,
-                     c.infiniteBounds);
-                c.lastLoggedBounds = c.bounds;
-                c.lastLoggedBoundsMode = c.boundsMode;
-                c.lastLoggedInfinite = c.infiniteBounds;
-            }
             break;
         }
         case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_VISIBLE_REQUEST_DENIED_EXT:
