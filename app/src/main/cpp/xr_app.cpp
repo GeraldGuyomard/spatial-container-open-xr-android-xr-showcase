@@ -113,6 +113,8 @@ bool XrApp::CreateInstance() {
     XR_CHECK(xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr));
     std::vector<XrExtensionProperties> available(count, {XR_TYPE_EXTENSION_PROPERTIES});
     XR_CHECK(xrEnumerateInstanceExtensionProperties(nullptr, count, &count, available.data()));
+    LOGI("Runtime offers %u OpenXR instance extensions:", count);
+    for (const auto& extension : available) LOGI("  %s v%u", extension.extensionName, extension.extensionVersion);
 
     std::vector<const char*> extensions = {
         XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME,
