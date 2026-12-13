@@ -16,8 +16,8 @@
 
 #pragma once
 
-// The scene, independent of the GPU: geometry, per-frame animation, eye matrices and the per-draw
-// uniform bytes that the renderer uploads.
+// The scene, independent of the GPU: geometry, the per-frame draw list (plane outlines, hand rays,
+// hit markers and placed cubes), eye matrices and the per-draw uniform bytes the renderer uploads.
 
 #include <openxr/openxr.h>
 
@@ -38,8 +38,6 @@ struct Vertex {
 
 // Unit cube (positions in [-1, 1]) with per-face normals, as an indexed triangle list.
 void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices);
-// The 12 edges of the unit cube as a line list (the container bounds wireframe).
-std::vector<Vertex> BuildBoxEdges();
 
 struct EyeView {
     // Projection uses [0, 1] clip depth and +Y up in clip space (WebGPU conventions).
@@ -51,49 +49,64 @@ struct EyeView {
 void BuildEyeViews(const XrView (&views)[2], uint32_t eyeWidth, uint32_t eyeHeight,
                    EyeView (&eyes)[2]);
 
-// What the app knows this frame; BuildScene turns it into transforms.
+// What the app knows this frame, all in world space (a fixed LOCAL reference space). BuildScene
+// turns it into draws in the container's space.
+struct ScenePlane {
+    XrVector3f corners[4];  // In order around the rectangle.
+};
+
+struct SceneRay {
+    bool visible = false;
+    XrVector3f origin{};
+    XrVector3f end{};  // The hit point, or a fixed length along the ray.
+    bool hit = false;
+    XrVector3f hitNormal{};
+    bool pinching = false;
+};
+
+struct SceneCube {
+    XrVector3f base;  // Where it rests on the plane: the bottom center of its box.
+    float spawnSeconds;
+};
+
 struct SceneInput {
-    float timeSeconds;
-    XrExtent3Df bounds;
-    bool infiniteBounds;
-    bool immersive;      // Runtime-confirmed bounds mode.
-    bool interactable;   // Container has input focus.
-    XrVector3f toggleCenter;
-    float toggleHalfExtent;
-    bool toggleHovered;
-    // Identifies the container: colours the bounds wireframe and the toggle cube.
-    float accent[3];
+    float timeSeconds = 0.0f;
+    Mat4 worldToContainer = Mat4::Identity();
+    std::vector<ScenePlane> planes;
+    SceneRay rays[2];
+    std::vector<SceneCube> cubes;
 };
 
-struct SceneState {
-    Mat4 cubeModel;
-    // The non-rotating cube, in the accent colour, that toggles the bounds mode when picked.
-    Mat4 toggleCubeModel;
-    float accent[3];
-    // Half extents of the container bounds; the wireframe is drawn only when showBounds is set.
-    float boundsHalf[3];
-    bool showBounds;
-    bool highlight;
-    // Selects the cube palette: cool blues when bounded, warm oranges when immersive.
-    bool immersive;
+// Most draws per eye: one for all the lines, the rest for cubes.
+constexpr uint32_t kMaxDraws = 48;
+// Capacity of each target's line vertex buffer.
+constexpr uint32_t kMaxLineVertices = 4096;
+
+struct Draw {
+    enum class Mesh { Cube, Lines } mesh;
+    Mat4 model;     // Object to container space.
+    float tint[4];  // rgb multiplies the colour; w selects the cube palette (0 cool, 1 white).
 };
 
-SceneState BuildScene(const SceneInput& input);
+struct SceneDraws {
+    std::vector<Draw> draws;   // At most kMaxDraws.
+    std::vector<Vertex> lines; // Line list in world space, drawn by the Lines draw.
+};
+
+void BuildScene(const SceneInput& input, SceneDraws* out);
 
 // Per-draw uniforms, one slot per draw per eye at a 256-byte stride (dynamic uniform offsets).
 struct Uniforms {
     float mvp[16];
     float model[16];
-    // rgb multiplies the color; w selects the palette: 0 cool, 1 warm, 2 white.
     float tint[4];
 };
 constexpr uint32_t kUniformStride = 256;
-enum DrawSlot : uint32_t { kSlotCube = 0, kSlotBounds = 1, kSlotToggle = 2, kSlotsPerEye = 3 };
-constexpr uint32_t kUniformBufferSize = kUniformStride * kSlotsPerEye * 2;
+constexpr uint32_t kUniformBufferSize = kUniformStride * kMaxDraws * 2;
 
-inline uint32_t UniformOffset(uint32_t eye, DrawSlot slot) {
-    return (eye * kSlotsPerEye + slot) * kUniformStride;
+inline uint32_t UniformOffset(uint32_t eye, uint32_t draw) {
+    return (eye * kMaxDraws + draw) * kUniformStride;
 }
 
 // Fills `out` (kUniformBufferSize bytes) with the uniforms of every draw for both eyes.
-void PackUniforms(const EyeView (&eyes)[2], const SceneState& scene, uint8_t* out);
+void PackUniforms(const EyeView (&eyes)[2], const SceneDraws& draws, uint8_t* out);

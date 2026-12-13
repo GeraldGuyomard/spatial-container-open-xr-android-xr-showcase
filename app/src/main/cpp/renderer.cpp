@@ -20,6 +20,7 @@
 
 #include <android/native_window_jni.h>
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -61,13 +62,11 @@ struct VertexOut {
 @fragment fn fs_lit(in : VertexOut) -> @location(0) vec4f {
     let light = normalize(vec3f(0.4, 0.8, 0.5));
     let diffuse = 0.35 + 0.65 * max(dot(normalize(in.normal), light), 0.0);
-    // tint.w selects the palette: 0 = bounded (cool blues), 1 = immersive (warm oranges),
-    // 2 = plain white (the toggle cube).
+    // tint.w selects the palette: 0 = cool blues, 1 = plain white.
     // Each face gets its own shade from its object-space normal so the faces stay distinct.
     let f = in.objectNormal * 0.5 + 0.5;
     let cool = vec3f(0.10 + 0.15 * f.z, 0.40 + 0.35 * f.x, 0.70 + 0.30 * f.y);
-    let warm = vec3f(0.95, 0.30 + 0.40 * f.x, 0.05 + 0.20 * f.y + 0.10 * f.z);
-    let base = select(select(cool, warm, u.tint.w > 0.5), vec3f(0.95), u.tint.w > 1.5);
+    let base = select(cool, vec3f(0.95), u.tint.w > 0.5);
     return vec4f(base * diffuse * u.tint.rgb, 1.0);
 }
 
@@ -213,10 +212,6 @@ bool Renderer::InitializeDawn() {
                                      cubeVertices.size() * sizeof(Vertex));
     cubeIndexBuffer_ = CreateBuffer(device_, wgpu::BufferUsage::Index, cubeIndices.data(),
                                     cubeIndices.size() * sizeof(uint16_t));
-    const std::vector<Vertex> lines = BuildBoxEdges();
-    lineVertexCount_ = static_cast<uint32_t>(lines.size());
-    lineVertexBuffer_ = CreateBuffer(device_, wgpu::BufferUsage::Vertex, lines.data(),
-                                     lines.size() * sizeof(Vertex));
 
     wgpu::BindGroupLayoutEntry layoutEntry{};
     layoutEntry.binding = 0;
@@ -295,9 +290,12 @@ void Renderer::EnsurePipelines(wgpu::TextureFormat format) {
 }
 
 RenderTarget::RenderTarget(Renderer& renderer) : r_(renderer) {
-    // One uniform buffer per target: each container is drawn with its own transforms.
+    // One uniform buffer and line buffer per target: each container is drawn with its own
+    // transforms and lines.
     uniformBuffer_ =
             CreateBuffer(r_.device_, wgpu::BufferUsage::Uniform, nullptr, kUniformBufferSize);
+    lineBuffer_ = CreateBuffer(r_.device_, wgpu::BufferUsage::Vertex, nullptr,
+                               kMaxLineVertices * sizeof(Vertex));
     wgpu::BindGroupEntry entry{};
     entry.binding = 0;
     entry.buffer = uniformBuffer_;
@@ -419,13 +417,19 @@ void RenderTarget::ReleaseSurface() {
     window_.reset();
 }
 
-bool RenderTarget::Render(const EyeView (&eyes)[2], const SceneState& scene,
-                            XrCompositionLayerProjectionView (&views)[2]) {
+bool RenderTarget::Render(const EyeView (&eyes)[2], const SceneDraws& scene,
+                          XrCompositionLayerProjectionView (&views)[2]) {
     if (surface_ == nullptr) return false;
 
-    uint8_t uniformData[kUniformBufferSize];
-    PackUniforms(eyes, scene, uniformData);
-    r_.queue_.WriteBuffer(uniformBuffer_, 0, uniformData, sizeof(uniformData));
+    std::vector<uint8_t> uniformData(kUniformBufferSize);
+    PackUniforms(eyes, scene, uniformData.data());
+    r_.queue_.WriteBuffer(uniformBuffer_, 0, uniformData.data(), uniformData.size());
+    const auto lineCount =
+            static_cast<uint32_t>(std::min<size_t>(scene.lines.size(), kMaxLineVertices));
+    if (lineCount > 0) {
+        r_.queue_.WriteBuffer(lineBuffer_, 0, scene.lines.data(), lineCount * sizeof(Vertex));
+    }
+    const auto drawCount = static_cast<uint32_t>(std::min<size_t>(scene.draws.size(), kMaxDraws));
 
     wgpu::SurfaceTexture surfaceTexture;
     surface_.GetCurrentTexture(&surfaceTexture);
@@ -460,23 +464,22 @@ bool RenderTarget::Render(const EyeView (&eyes)[2], const SceneState& scene,
         pass.SetScissorRect(view.viewportX, view.viewportY, view.viewportWidth,
                             view.viewportHeight);
 
-        uint32_t offset = UniformOffset(eye, kSlotCube);
-        pass.SetPipeline(r_.litPipeline_);
-        pass.SetBindGroup(0, bindGroup_, 1, &offset);
-        pass.SetVertexBuffer(0, r_.cubeVertexBuffer_);
-        pass.SetIndexBuffer(r_.cubeIndexBuffer_, wgpu::IndexFormat::Uint16);
-        pass.DrawIndexed(r_.cubeIndexCount_);
-
-        offset = UniformOffset(eye, kSlotToggle);
-        pass.SetBindGroup(0, bindGroup_, 1, &offset);
-        pass.DrawIndexed(r_.cubeIndexCount_);
-
-        if (scene.showBounds) {
-            offset = UniformOffset(eye, kSlotBounds);
-            pass.SetPipeline(r_.linePipeline_);
-            pass.SetBindGroup(0, bindGroup_, 1, &offset);
-            pass.SetVertexBuffer(0, r_.lineVertexBuffer_);
-            pass.Draw(r_.lineVertexCount_);
+        for (uint32_t i = 0; i < drawCount; ++i) {
+            const Draw& draw = scene.draws[i];
+            const uint32_t offset = UniformOffset(eye, i);
+            if (draw.mesh == Draw::Mesh::Lines) {
+                if (lineCount == 0) continue;
+                pass.SetPipeline(r_.linePipeline_);
+                pass.SetBindGroup(0, bindGroup_, 1, &offset);
+                pass.SetVertexBuffer(0, lineBuffer_);
+                pass.Draw(lineCount);
+            } else {
+                pass.SetPipeline(r_.litPipeline_);
+                pass.SetBindGroup(0, bindGroup_, 1, &offset);
+                pass.SetVertexBuffer(0, r_.cubeVertexBuffer_);
+                pass.SetIndexBuffer(r_.cubeIndexBuffer_, wgpu::IndexFormat::Uint16);
+                pass.DrawIndexed(r_.cubeIndexCount_);
+            }
         }
     }
     pass.End();

@@ -14,10 +14,11 @@
  * limitations under the License.
  */
 
-// Spatial Container demo: self-rendering OpenXR spatial containers whose content is drawn with
+// Spatial Container demo: a self-rendering OpenXR spatial container whose content is drawn with
 // WebGPU (Dawn), driven from a Kotlin activity that also shows a Compose XR SpatialPanel. The
-// OpenXR frame loop runs on its own thread. Aim at a white cube and pinch, or press the panel's
-// button, to toggle between bounded and immersive modes.
+// OpenXR frame loop runs on its own thread. It outlines the horizontal planes found in the room,
+// draws a ray from each pointing hand, and places a rotating cube wherever the user pinches on a
+// plane.
 
 #include <jni.h>
 
@@ -88,14 +89,20 @@ Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeStop(JNIEnv*, j
     gActivity.reset();
 }
 
-extern "C" JNIEXPORT void JNICALL
-Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeToggleBoundsMode(JNIEnv*, jobject) {
+extern "C" JNIEXPORT jint JNICALL
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetPlaneCount(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(gAppMutex);
-    if (gApp != nullptr) gApp->RequestToggle();
+    return gApp != nullptr ? gApp->PlaneCount() : 0;
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeIsImmersive(JNIEnv*, jobject) {
+extern "C" JNIEXPORT jint JNICALL
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetPlacedCount(JNIEnv*, jobject) {
     std::lock_guard<std::mutex> lock(gAppMutex);
-    return gApp != nullptr && gApp->IsImmersive();
+    return gApp != nullptr ? gApp->PlacedCount() : 0;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeClearPlaced(JNIEnv*, jobject) {
+    std::lock_guard<std::mutex> lock(gAppMutex);
+    if (gApp != nullptr) gApp->RequestClear();
 }

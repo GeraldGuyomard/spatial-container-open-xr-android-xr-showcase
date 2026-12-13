@@ -63,7 +63,7 @@ struct XrSwapchainDeleter {
 };
 using XrSwapchainPtr = std::unique_ptr<XrSwapchain_T, XrSwapchainDeleter>;
 
-// Extension function, loaded at runtime: the deleter carries the pointer.
+// Extension functions, loaded at runtime: the deleter carries the pointer.
 struct XrSpatialContainerDeleter {
     PFN_xrDestroySpatialContainerEXT destroy = nullptr;
     void operator()(XrSpatialContainerEXT container) const {
@@ -71,6 +71,30 @@ struct XrSpatialContainerDeleter {
     }
 };
 using XrSpatialContainerPtr = std::unique_ptr<XrSpatialContainerEXT_T, XrSpatialContainerDeleter>;
+
+struct XrSpatialContextDeleter {
+    PFN_xrDestroySpatialContextEXT destroy = nullptr;
+    void operator()(XrSpatialContextEXT context) const {
+        if (destroy != nullptr) destroy(context);
+    }
+};
+using XrSpatialContextPtr = std::unique_ptr<XrSpatialContextEXT_T, XrSpatialContextDeleter>;
+
+struct XrSpatialSnapshotDeleter {
+    PFN_xrDestroySpatialSnapshotEXT destroy = nullptr;
+    void operator()(XrSpatialSnapshotEXT snapshot) const {
+        if (destroy != nullptr) destroy(snapshot);
+    }
+};
+using XrSpatialSnapshotPtr = std::unique_ptr<XrSpatialSnapshotEXT_T, XrSpatialSnapshotDeleter>;
+
+struct XrHandTrackerDeleter {
+    PFN_xrDestroyHandTrackerEXT destroy = nullptr;
+    void operator()(XrHandTrackerEXT tracker) const {
+        if (destroy != nullptr) destroy(tracker);
+    }
+};
+using XrHandTrackerPtr = std::unique_ptr<XrHandTrackerEXT_T, XrHandTrackerDeleter>;
 
 // --- EGL ----------------------------------------------------------------------------------------
 // EGL handles are void pointers. Contexts and surfaces need their display to be destroyed, so

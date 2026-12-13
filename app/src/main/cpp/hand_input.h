@@ -1,0 +1,67 @@
+/*
+ * Copyright 2026 Gerald Guyomard
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+#pragma once
+
+// Hand input for both hands, in the app's world space:
+// - the pointing ray, from the system aim pose (XR_EXT_hand_interaction's /input/aim/pose, through
+//   an action space XrApp creates), so it matches the system pointer;
+// - the pinch, from the distance between the thumb and index tips (XR_EXT_hand_tracking joints),
+//   with hysteresis so it doesn't flicker.
+
+#include <openxr/openxr.h>
+
+#include "handle_ptr.h"
+
+struct HandState {
+    bool aimValid = false;
+    XrVector3f rayOrigin{};
+    XrVector3f rayDirection{};  // Unit.
+    bool jointsValid = false;
+    XrVector3f thumbTip{};
+    XrVector3f indexTip{};
+    bool pinching = false;
+    bool pinchStarted = false;  // True on the frame the pinch closes.
+};
+
+class HandInput {
+public:
+    HandInput() = default;
+    HandInput(const HandInput&) = delete;
+    HandInput& operator=(const HandInput&) = delete;
+
+    // Creates the two hand trackers. Returns false (and logs why) if hand tracking is unavailable,
+    // e.g. without the HAND_TRACKING permission. Update still locates the aim rays then, without
+    // ever pinching.
+    bool Initialize(XrInstance instance, XrSession session);
+
+    // Locates the joints and the aim spaces (0 = left, 1 = right; may be null) in `worldSpace`.
+    // Call after xrSyncActions.
+    void Update(XrSpace worldSpace, XrTime time, const XrSpace (&aimSpaces)[2]);
+
+    const HandState& hand(int index) const { return hands_[index]; }
+
+private:
+    // Pinch closes below this thumb-index tip distance and opens again above the release one.
+    static constexpr float kPinchClose = 0.015f;
+    static constexpr float kPinchRelease = 0.03f;
+
+    HandState hands_[2];
+    XrHandTrackerPtr trackers_[2];
+    PFN_xrCreateHandTrackerEXT xrCreateHandTrackerEXT_ = nullptr;
+    PFN_xrDestroyHandTrackerEXT xrDestroyHandTrackerEXT_ = nullptr;
+    PFN_xrLocateHandJointsEXT xrLocateHandJointsEXT_ = nullptr;
+};

@@ -14,13 +14,30 @@
  * limitations under the License.
  */
 
-// Minimal column-major 4x4 matrix helpers for the demo (WebGPU clip space: z in [0, 1]).
+// Minimal vector and column-major 4x4 matrix helpers for the demo (WebGPU clip space: z in [0, 1]).
 
 #pragma once
 
 #include <cmath>
 
 #include <openxr/openxr.h>
+
+inline XrVector3f operator+(const XrVector3f& a, const XrVector3f& b) {
+    return {a.x + b.x, a.y + b.y, a.z + b.z};
+}
+inline XrVector3f operator-(const XrVector3f& a, const XrVector3f& b) {
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+inline XrVector3f operator*(const XrVector3f& a, float s) { return {a.x * s, a.y * s, a.z * s}; }
+inline float Dot(const XrVector3f& a, const XrVector3f& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+inline XrVector3f Cross(const XrVector3f& a, const XrVector3f& b) {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+inline float Length(const XrVector3f& a) { return std::sqrt(Dot(a, a)); }
+inline XrVector3f Normalize(const XrVector3f& a) {
+    const float length = Length(a);
+    return length > 1e-6f ? a * (1.0f / length) : XrVector3f{0, 0, 0};
+}
 
 struct Mat4 {
     float m[16];  // Column-major.
@@ -35,6 +52,10 @@ struct Mat4 {
 
     static Mat4 Scale(float x, float y, float z) {
         return {{x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1}};
+    }
+
+    static Mat4 Translation(const XrVector3f& t) {
+        return {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, t.x, t.y, t.z, 1}};
     }
 
     static Mat4 RotationY(float radians) {
@@ -67,6 +88,10 @@ struct Mat4 {
         r.m[15] = 1;
         return r;
     }
+
+    // Column `axis` (0 = X, 1 = Y, 2 = Z) of the rotation part: that local axis in parent space.
+    XrVector3f Axis(int axis) const { return {m[axis * 4], m[axis * 4 + 1], m[axis * 4 + 2]}; }
+    XrVector3f Position() const { return {m[12], m[13], m[14]}; }
 
     // Inverse of a rigid transform (rotation + translation).
     Mat4 RigidInverse() const {

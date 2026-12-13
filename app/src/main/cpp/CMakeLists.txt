@@ -136,6 +136,8 @@ add_library(spatialcontainer SHARED
     xr_app.cpp
     scene.cpp
     renderer.cpp
+    plane_tracker.cpp
+    hand_input.cpp
 )
 # GL ES is only the session's graphics binding (see renderer.h); WebGPU does the rendering.
 target_compile_definitions(spatialcontainer PRIVATE

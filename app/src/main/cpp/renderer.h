@@ -86,15 +86,13 @@ private:
     wgpu::BindGroupLayout bindGroupLayout_;
     wgpu::Buffer cubeVertexBuffer_;
     wgpu::Buffer cubeIndexBuffer_;
-    wgpu::Buffer lineVertexBuffer_;
     uint32_t cubeIndexCount_ = 0;
-    uint32_t lineVertexCount_ = 0;
     wgpu::TextureFormat surfaceFormat_ = wgpu::TextureFormat::Undefined;
     wgpu::RenderPipeline litPipeline_;
     wgpu::RenderPipeline linePipeline_;
 };
 
-// The surface swapchain, depth texture and uniforms of one container. Every container submits its
+// The surface swapchain, depth texture, uniforms and line vertices of one container. Every container submits its
 // own layer in the same frame, so containers can't share swapchains. The device, pipelines and
 // geometry come from the Renderer, which outlives every target.
 class RenderTarget {
@@ -108,9 +106,9 @@ public:
     bool EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight);
     void DestroySwapchains();
 
-    // Renders the scene and fills each view's subImage. Returns false if nothing should be
+    // Renders the draw list and fills each view's subImage. Returns false if nothing should be
     // submitted this frame.
-    bool Render(const EyeView (&eyes)[2], const SceneState& scene,
+    bool Render(const EyeView (&eyes)[2], const SceneDraws& scene,
                 XrCompositionLayerProjectionView (&views)[2]);
 
 private:
@@ -123,8 +121,9 @@ private:
     bool swapchainFailed_ = false;
 
     // Destroyed in reverse declaration order: depth texture, Dawn surface, window, swapchain, the
-    // swapchain's Java Surface, then the uniforms.
+    // swapchain's Java Surface, then the buffers.
     wgpu::Buffer uniformBuffer_;
+    wgpu::Buffer lineBuffer_;  // The frame's line vertices (kMaxLineVertices), rewritten each frame.
     wgpu::BindGroup bindGroup_;
     GlobalRefPtr surfaceRef_;  // The swapchain's Java Surface.
     XrSwapchainPtr swapchain_;

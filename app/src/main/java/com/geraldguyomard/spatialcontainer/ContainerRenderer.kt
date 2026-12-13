@@ -23,8 +23,9 @@ import android.util.Log
 const val LogTag = "SCDemo"
 
 /**
- * Native OpenXR spatial containers, rendered with WebGPU (Dawn). They run their own frame loop on
- * a native thread, next to the activity's Compose XR UI.
+ * The native OpenXR spatial container, rendered with WebGPU (Dawn): horizontal planes, hand rays
+ * and the cubes placed with a pinch. It runs its own frame loop on a native thread, next to the
+ * activity's Compose XR UI.
  */
 object ContainerRenderer {
     init {
@@ -43,17 +44,21 @@ object ContainerRenderer {
         nativeStop()
     }
 
-    /** Requests a switch between bounded and immersive modes. */
-    fun toggleBoundsMode() {
-        Log.i(LogTag, "Toggle button pressed")
-        nativeToggleBoundsMode()
-    }
+    /** Number of horizontal planes currently detected. */
+    fun planeCount(): Int = nativeGetPlaneCount()
 
-    /** Whether the runtime has confirmed immersive mode for the container. */
-    fun isImmersive(): Boolean = nativeIsImmersive()
+    /** Number of cubes placed with a pinch. */
+    fun placedCount(): Int = nativeGetPlacedCount()
+
+    /** Removes every placed cube. */
+    fun clearPlaced() {
+        Log.i(LogTag, "Clear button pressed")
+        nativeClearPlaced()
+    }
 
     private external fun nativeStart(activity: Activity)
     private external fun nativeStop()
-    private external fun nativeToggleBoundsMode()
-    private external fun nativeIsImmersive(): Boolean
+    private external fun nativeGetPlaneCount(): Int
+    private external fun nativeGetPlacedCount(): Int
+    private external fun nativeClearPlaced()
 }
