@@ -130,6 +130,26 @@ add_subdirectory(${DAWN_SOURCE_DIR} "${CMAKE_CURRENT_BINARY_DIR}/dawn" EXCLUDE_F
 # --- OpenXR loader (org.khronos.openxr:openxr_loader_for_android prefab) ------
 find_package(OpenXR REQUIRED CONFIG)
 
+# --- Shaders ------------------------------------------------------------------
+# WGSL has no #include, so shaders/scene.wgsl goes through the C preprocessor (the compiler the
+# build already uses) with WGSL defined, letting it include shader_types.h, the structs it shares
+# with the C++ code. -P drops line markers, -undef drops predefined macros so no WGSL name is
+# replaced by one. The result is embedded in a generated header as kSceneWgsl.
+set(SHADER_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+add_custom_command(
+    OUTPUT "${SHADER_GEN_DIR}/scene_wgsl.h"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${SHADER_GEN_DIR}"
+    COMMAND ${CMAKE_C_COMPILER} -E -P -x c -undef -nostdinc -DWGSL
+            -I "${CMAKE_CURRENT_SOURCE_DIR}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene.wgsl" -o "${SHADER_GEN_DIR}/scene.wgsl"
+    COMMAND ${CMAKE_COMMAND} -DINPUT=${SHADER_GEN_DIR}/scene.wgsl
+            -DOUTPUT=${SHADER_GEN_DIR}/scene_wgsl.h -DNAME=kSceneWgsl
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/embed_wgsl.cmake"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/shaders/scene.wgsl"
+            "${CMAKE_CURRENT_SOURCE_DIR}/shader_types.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}/embed_wgsl.cmake"
+    VERBATIM)
+
 # --- App ----------------------------------------------------------------------
 add_library(spatialcontainer SHARED
     main.cpp
@@ -138,7 +158,9 @@ add_library(spatialcontainer SHARED
     renderer.cpp
     plane_tracker.cpp
     hand_input.cpp
+    "${SHADER_GEN_DIR}/scene_wgsl.h"
 )
+target_include_directories(spatialcontainer PRIVATE "${SHADER_GEN_DIR}")
 # GL ES is only the session's graphics binding (see renderer.h); WebGPU does the rendering.
 target_compile_definitions(spatialcontainer PRIVATE
     XR_USE_PLATFORM_ANDROID

@@ -21,10 +21,10 @@
 
 #include <openxr/openxr.h>
 
-#include <cstddef>
 #include <cstdint>
 #include <vector>
 
+#include "shader_types.h"
 #include "xr_math.h"
 
 // Clip planes of the projection matrices.
@@ -96,38 +96,7 @@ struct SceneDraws {
 
 void BuildScene(const SceneInput& input, SceneDraws* out);
 
-// Per-draw uniforms, one slot per draw per eye at a 256-byte stride (dynamic uniform offsets).
-//
-// The WGSL struct below and the C++ struct after it describe the same bytes: change them
-// together. WGSL lays out uniforms with its own alignment rules (vec3f and vec4f are 16-byte
-// aligned, arrays have a 16-byte stride, a struct's size rounds up to its largest alignment), so
-// the C++ fields use explicitly aligned types and the static_asserts check every offset against
-// the WGSL layout. Avoid vec3f and lone f32 fields, or pad them with named fields on both sides.
-inline constexpr char kUniformsWgsl[] = R"(
-struct Uniforms {
-    mvp : mat4x4f,    // Offset 0, size 64.
-    model : mat4x4f,  // Offset 64, size 64.
-    tint : vec4f,     // Offset 128, size 16: rgb multiplies the colour, w selects the palette.
-};                    // Size 144.
-)";
-
-struct alignas(16) WgslVec4f {
-    float v[4];
-};
-struct alignas(16) WgslMat4x4f {
-    float m[16];  // Column-major, like Mat4: four vec4f columns.
-};
-
-struct Uniforms {
-    WgslMat4x4f mvp;
-    WgslMat4x4f model;
-    WgslVec4f tint;
-};
-static_assert(offsetof(Uniforms, mvp) == 0, "WGSL Uniforms.mvp is at offset 0");
-static_assert(offsetof(Uniforms, model) == 64, "WGSL Uniforms.model is at offset 64");
-static_assert(offsetof(Uniforms, tint) == 128, "WGSL Uniforms.tint is at offset 128");
-static_assert(sizeof(Uniforms) == 144, "WGSL Uniforms is 144 bytes");
-static_assert(alignof(Uniforms) == 16, "WGSL Uniforms is 16-byte aligned");
+// Uniforms (shader_types.h): one slot per draw per eye at this stride (dynamic uniform offsets).
 constexpr uint32_t kUniformStride = 256;
 constexpr uint32_t kUniformBufferSize = kUniformStride * kMaxDraws * 2;
 
