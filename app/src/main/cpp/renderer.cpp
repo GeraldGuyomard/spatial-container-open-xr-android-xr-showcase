@@ -29,12 +29,8 @@
 
 namespace {
 
+// The shader body; the Uniforms struct it uses is kUniformsWgsl (scene.h), prepended to it.
 constexpr char kShader[] = R"(
-struct Uniforms {
-    mvp : mat4x4f,
-    model : mat4x4f,
-    tint : vec4f,
-};
 @group(0) @binding(0) var<uniform> u : Uniforms;
 
 struct VertexIn {
@@ -235,7 +231,8 @@ void Renderer::EnsurePipelines(wgpu::TextureFormat format) {
     surfaceFormat_ = format;
 
     wgpu::ShaderSourceWGSL wgsl{};
-    wgsl.code = kShader;
+    const std::string code = std::string(kUniformsWgsl) + kShader;
+    wgsl.code = code.c_str();
     wgpu::ShaderModuleDescriptor shaderDescriptor{};
     shaderDescriptor.nextInChain = &wgsl;
     wgpu::ShaderModule shader = device_.CreateShaderModule(&shaderDescriptor);

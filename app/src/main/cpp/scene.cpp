@@ -157,9 +157,9 @@ void PackUniforms(const EyeView (&eyes)[2], const SceneDraws& scene, uint8_t* ou
         for (uint32_t i = 0; i < scene.draws.size() && i < kMaxDraws; ++i) {
             const Draw& draw = scene.draws[i];
             Uniforms u{};
-            std::memcpy(u.mvp, (eyes[eye].viewProjection * draw.model).m, sizeof(u.mvp));
-            std::memcpy(u.model, draw.model.m, sizeof(u.model));
-            std::memcpy(u.tint, draw.tint, sizeof(u.tint));
+            std::memcpy(u.mvp.m, (eyes[eye].viewProjection * draw.model).m, sizeof(u.mvp.m));
+            std::memcpy(u.model.m, draw.model.m, sizeof(u.model.m));
+            std::memcpy(u.tint.v, draw.tint, sizeof(u.tint.v));
             std::memcpy(out + UniformOffset(eye, i), &u, sizeof(u));
         }
     }
