@@ -1,48 +1,61 @@
 # OpenXR Spatial Container on Android XR — showcase
 
 A native Android XR sample that renders 3D content inside an **OpenXR spatial container**
-(`XR_EXT_spatial_container`) next to **Jetpack Compose for XR** panels. You can render it with
-either of two GPU backends and switch between them while the app runs:
+(`XR_EXT_spatial_container`) next to **Jetpack Compose for XR** panels. It renders with **WebGPU**
+through [Dawn](https://dawn.googlesource.com/dawn), into an Android surface swapchain, and uses
+OpenXR scene understanding and hand tracking.
 
-- **WebGPU** through [Dawn](https://dawn.googlesource.com/dawn), into an Android surface swapchain.
-- **Vulkan** directly, through `XR_KHR_vulkan_enable2`, with runtime-owned colour and depth swapchains
-  and `XR_KHR_composition_layer_depth`.
+## What it does
 
-The scene is a rotating cube and the container's bounds as a wireframe. A white cube switches the
-container between **bounded** and **immersive** mode when you point at it and pinch. A Compose XR
-panel shows the current mode and backend and has buttons for both switches.
+- **Planes.** Look around: the floors, tables and walls the device detects
+  (`XR_EXT_spatial_plane_tracking`) are drawn as wireframe rectangles, **cyan for horizontal
+  planes** and **magenta for vertical ones**. Planes the runtime has merged into another are left
+  out (`XR_ANDROID_spatial_component_subsumed_by`).
+- **Pointing.** Each tracked hand casts a ray from the system aim pose (`XR_EXT_hand_interaction`).
+  The ray stops on the first plane it hits, where a yellow ring marks the point.
+- **Pinch to place.** Touch your thumb and index fingertips (`XR_EXT_hand_tracking` joints) while
+  pointing at a horizontal plane: a rotating cube in a wireframe box appears there. Up to 32 are
+  kept; the panel's **Clear** button removes them.
+- **Compose XR panel.** Shows the plane and cube counts, with **Go immersive** and **Clear**
+  buttons.
+- **Immersive mode.** **Go immersive** switches the container to immersive mode: no bounds and no
+  system handle. Compose panels aren't shown there, so the way back is hands only: turn your
+  **left palm toward you**, point your **right hand** at the red square with a cross above it, and
+  pinch. The container returns to bounded mode and the panel comes back.
 
-![The OpenXR spatial container (rotating cube, bounds wireframe, white toggle cube) next to the Compose XR control panel](docs/images/side-by-side.webp)
+Everything is drawn in a fixed world space (a `LOCAL` reference space) and located in the
+container's space each frame, so moving the container doesn't move the planes or the cubes. Volume
+clipping is off, so content shows beyond the container's box.
 
-*The OpenXR spatial container in bounded mode, next to the Compose XR control panel, on an XREAL
-Aura. Both render correctly when they don't overlap. (This screenshot predates the second
-container.)*
+Compose XR panels and the container occlude each other correctly by depth on the XREAL Aura, the
+test device: a panel in front of the container hides the content behind it.
 
-### Two containers
+## Limitations of bounded containers
 
-The app opens **two spatial containers with the same scene**, from one OpenXR session. This tests
-whether the compositor orders two containers correctly when they overlap on screen. Each one has an
-accent colour on its bounds wireframe and its toggle cube: **cyan for container 1**, **magenta for
-container 2**. Both are created by the same code with their own state and swapchains
-(`XrApp::Container` and `RenderTarget`), and they're submitted together in one `xrEndFrame`.
-OpenXR can't choose where a container appears, so drag them by their handles until they overlap.
-Each toggle cube switches only its own container. The panel's mode button acts on container 1.
-Logs are prefixed `[C1]` and `[C2]`.
+Two limitations of bounded mode, seen on the XREAL Aura, are why the app offers immersive mode:
 
-Results on the XREAL Aura:
+- **The app can't position the container.** `XrSpatialContainerCreateInfoEXT` only takes a
+  suggested size (`suggestedBounds`), with no pose, and no OpenXR call moves the container
+  afterwards: the system places it and only the user can move it. On the Aura it appears with its
+  bottom at eye level, so planes below your line of sight stay hidden until you drag the container
+  down by its handle.
+- **The system handles collide with the app's own gestures.** A bounded container comes with
+  system handles to move and resize it, and no OpenXR call turns them off. Where the container
+  overlaps the area you point at, the system takes the pinch for its handles: the app's ray and hit
+  marker don't show and pinch-to-place doesn't work until the container is moved aside.
 
-- **Containers are ordered correctly against each other.** When two bounded containers overlap,
-  the one closer to the viewer hides the one behind it. So it's the ordering against **Compose XR
-  panels** that fails (see [Known limitation](#known-limitation)), not ordering between containers.
-- **Only one container is shown in immersive mode.** When a container switches to immersive, the
-  other one stops being rendered.
+Immersive mode has neither problem: it has no bounds and no handles, and content shows all around
+you.
 
 ## Requirements
 
 - An Android XR device that supports `XR_EXT_spatial_container`. It was tested on the XREAL Aura.
-- Android Studio with the NDK and CMake 3.31.6. `glslc` comes from the NDK's `shader-tools`.
-- Git and Python 3. The first native build clones Dawn (`chromium/7999`, about 700 MB) and the few
-  third-party libraries it needs into `app/third_party/`. Later builds reuse that checkout.
+- Android Studio with the NDK and CMake 3.31.6.
+- Git and Python 3. The first native build clones Dawn (`chromium/7999`) and the few third-party
+  libraries it needs into `app/third_party/`, about 210 MB on disk. The clone is shallow and sparse: it skips Dawn's test data and anything else the build doesn't read, and Dawn's tests,
+  benchmarks, fuzzers and tools are not built. Later builds reuse that checkout. A checkout made
+  by an older version of this project is reused as is; delete `app/third_party/dawn` to get the
+  smaller one.
 
 ## Build and run
 
@@ -60,7 +73,7 @@ adb logcat -s SCDemo
 
 ```
 MainActivity (Compose XR, Full Space Managed)
- ├─ SpatialPanel            → ControlPanel: bounds mode + renderer toggles
+ ├─ SpatialPanel            → ControlPanel: counts, Go immersive, Clear
  └─ SpatialActivityPanel    → ContainerActivity (1×1 dp, hidden)
                                 └─ native render thread: XrApp + Renderer
 ```
@@ -68,50 +81,79 @@ MainActivity (Compose XR, Full Space Managed)
 - **Two activities.** On Android XR, when an activity renders through OpenXR, its 2D window is
   replaced by a gray placeholder, along with its Compose panels. So `MainActivity` stays a plain
   Compose XR activity. It hosts `ContainerActivity` in a `SpatialActivityPanel`, and that activity
-  runs the OpenXR container.
+  runs the OpenXR container. `MainActivity` asks for the hand tracking and scene understanding
+  permissions first, so OpenXR starts with the final grants.
 - **`XrApp`** ([`xr_app.cpp`](app/src/main/cpp/xr_app.cpp)) owns the OpenXR instance, session,
   container, input actions and frame loop. The session is never begun: frames follow
-  `XR_EXT_spatial_container_self_rendering` and `shouldSubmitLayers`.
-- **`Renderer`** ([`renderer.h`](app/src/main/cpp/renderer.h)) is the backend interface. It owns the
-  GPU device, the graphics binding and the swapchains. The graphics binding is fixed when the
-  session is created, so switching backend restarts the session.
-  - [`webgpu_renderer.cpp`](app/src/main/cpp/webgpu_renderer.cpp) uses Dawn on Vulkan, rendering
-    into an `XR_KHR_android_surface_swapchain`. OpenXR needs a GL ES binding to create the session,
-    so a small EGL pbuffer context supplies it. Surface swapchains only carry colour, so this
-    backend has no layer depth.
-  - [`vulkan_renderer.cpp`](app/src/main/cpp/vulkan_renderer.cpp) uses Vulkan 1.1 with colour and
-    depth swapchains. It chains `XrCompositionLayerDepthInfoKHR` to every projection view.
-- **Shared scene** ([`scene.cpp`](app/src/main/cpp/scene.cpp)): geometry, animation, eye matrices
-  and uniform packing. Both backends upload the same bytes and draw the same slots. WGSL shaders live
-  in the WebGPU renderer. Their GLSL equivalents are in [`shaders/`](app/src/main/cpp/shaders) and
-  are compiled to SPIR-V at build time.
+  `XR_EXT_spatial_container_self_rendering` and `shouldSubmitLayers`. It also places the cubes,
+  requests bounds-mode changes and handles the palm exit button.
+- **`PlaneTracker`** ([`plane_tracker.cpp`](app/src/main/cpp/plane_tracker.cpp)) runs
+  `XR_EXT_spatial_entity` discovery snapshots for planes and raycasts against them.
+- **`HandInput`** ([`hand_input.cpp`](app/src/main/cpp/hand_input.cpp)) locates the aim rays and
+  hand joints, and detects the pinch from the gap between the fingertip surfaces (joint distance
+  minus joint radii).
+- **`Renderer`** and **`RenderTarget`** ([`renderer.h`](app/src/main/cpp/renderer.h),
+  [`renderer.cpp`](app/src/main/cpp/renderer.cpp)) render with WebGPU through Dawn, which runs on
+  Vulkan. `Renderer` owns the device, the pipelines and the shared geometry; the container's
+  `RenderTarget` has its own `XR_KHR_android_surface_swapchain` that Dawn presents to. OpenXR
+  needs a GL ES binding to create the session, so a small EGL pbuffer context supplies it and never
+  draws.
+- **Shaders.** [`shaders/scene.wgsl`](app/src/main/cpp/shaders/scene.wgsl) includes
+  [`shader_types.h`](app/src/main/cpp/shader_types.h), which declares the uniform struct once for
+  both WGSL and C++. The build runs the shader through the C preprocessor and embeds the result.
+- **Scene** ([`scene.cpp`](app/src/main/cpp/scene.cpp)): geometry, animation, eye matrices and
+  uniform packing, independent of the GPU.
+- **Ownership.** Dawn's C++ objects (`wgpu::Device`, `wgpu::Buffer`, …) are reference-counted
+  and release themselves. OpenXR, EGL, Android and JNI handles are held in `std::unique_ptr`
+  aliases with the matching deleter (`XrSessionPtr`, `XrSpacePtr`, `EglContextPtr`, …, in
+  [`handle_ptr.h`](app/src/main/cpp/handle_ptr.h)), so nothing is destroyed by hand. Teardown
+  order follows the order members are declared in.
 
-## Known limitation
+## Coding conventions
 
-The Android XR compositor draws the spatial container **over** Compose XR panels whatever their
-distance. Two spatial containers, however, are ordered correctly against each other (see
-[Two containers](#two-containers)).
+These apply to the native code in `app/src/main/cpp`.
 
-![The Compose XR panel is closer to the viewer than the container, yet the cube, the toggle cube and the bounds wireframe are drawn over it](docs/images/occlusion-limitation.webp)
+**Formatting.** `.clang-format` at the repository root holds the style. Apply it with the
+`clang-format` that ships with the Android NDK:
 
-*Here the Compose XR panel is in front of the container, closer to the viewer. It should hide the
-lower part of the cube, the white toggle cube and the wireframe. All three are drawn over the panel,
-which covers its "Switch to Vulkan" button.*
+```bash
+"$ANDROID_HOME/ndk/<version>/toolchains/llvm/prebuilt/<host>/bin/clang-format" -i app/src/main/cpp/*.h app/src/main/cpp/*.cpp
+```
 
-The compositor doesn't use depth to sort the container's layer against system panels. It always
-puts the container's layer on top. We checked whether our depth submission was at fault:
+- **Braces are aligned (Allman style).** An opening brace goes on its own line, in the same column
+  as its closing brace: functions, classes, control statements, lambdas and namespaces. A body
+  that fits on one line keeps both braces on that line, for short accessors in a class.
+- 4-space indents, 100-column lines.
 
-| Backend | Swapchains | Layer depth (`XR_KHR_composition_layer_depth`) | Panel in front of the container |
-|---|---|---|---|
-| WebGPU (Dawn) | Android surface swapchain, colour only | not submitted | overdrawn by the container |
-| Vulkan | runtime-owned colour (`R8G8B8A8_UNORM`) and depth (`D32_SFLOAT`) | submitted on every frame (near 0.05 m, far 100 m) | overdrawn by the container |
+**Naming.** camelCase everywhere:
 
-The Vulkan backend submits depth exactly as the OpenXR specification describes, and the result is
-the same as without depth. So the cause is on the platform side, not in the app. Until the platform
-fixes it:
+- functions and methods start lowercase: `initialize()`, `renderFrame()`, `buildScene()`;
+- private and protected members, data and functions alike, start with `_`: `_sessionState`,
+  `_planeTracker`, `_xrPollFutureEXT`, `_pollFuture()`, `_createSession()`;
+- public members, parameters and locals have no prefix: `plane.center`, `eyeWidth`;
+- types start uppercase (`XrApp`, `PlaneHit`), constants with `k` (`kMaxDraws`), globals with `g`
+  (`gApp`).
 
-- Place Compose XR panels **beside** the container, not in front of it, as in the first screenshot.
-- Or draw the UI inside the container yourself, so it is depth-tested with the 3D content.
+**Conditions.** Only a `bool` is tested directly (`if (_visible)`, `if (!canSubmit)`). Everything
+else is compared explicitly:
+
+- pointers and smart pointers with `nullptr`: `if (_container == nullptr)`, not `if (!_container)`;
+- OpenXR handles with `XR_NULL_HANDLE`, and `XrBool32` with `XR_TRUE` or `XR_FALSE`;
+- `EGLBoolean` results with `EGL_FALSE`;
+- integers and bit masks with a number: `(flags & bit) != 0`.
+
+**C++, not C.**
+
+- Use `std::array` instead of C arrays, `std::span` and `std::string_view` for views, and plain
+  assignment instead of `memcpy` or `strcpy`. C-style code stays only at the boundary with a C API
+  (OpenXR, EGL, JNI) or a raw byte buffer, converted there (`.data()`, `copyName`).
+- Prefer the `class` keyword over `struct`, plain data included: `class Plane { public: ... };`.
+  `struct` stays only where another language needs it (the WGSL side of `shader_types.h`).
+- Never leave a member uninitialized: give every member a default initializer (`{}`, `= 0`,
+  `= nullptr`, `= Mat4::identity()`, ...).
+- Owned C handles go in the `<Object>Ptr` aliases of `handle_ptr.h`, never a bare
+  `std::unique_ptr`.
+- Structs shared with WGSL shaders are declared once, in `shader_types.h`.
 
 ## License
 

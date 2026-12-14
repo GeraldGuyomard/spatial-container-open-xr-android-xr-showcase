@@ -16,67 +16,122 @@
 
 #pragma once
 
+// The renderer: WebGPU through Dawn. Dawn creates its own Vulkan device and can't render into
+// OpenXR swapchain images, so colour goes through XR_KHR_android_surface_swapchain (an Android
+// Surface that Dawn presents to). OpenXR still requires a graphics binding to create the session:
+// a 1x1 pbuffer EGL context exists for that only and never draws. Surface swapchains carry no
+// depth, so no layer depth is submitted.
+//
+// XrApp owns the OpenXR instance, session and containers. Renderer owns the GPU device, the
+// graphics binding, the pipelines and the shared geometry, and creates one RenderTarget per
+// container.
+//
+// Call order: initialize -> sessionBinding -> (xrCreateSession) -> createTarget per container ->
+// per frame and container: ensureSwapchains + render. Targets are destroyed before the session,
+// and the Renderer after it.
+
+#include <EGL/egl.h>
 #include <jni.h>
 #include <openxr/openxr.h>
+#include <openxr/openxr_platform.h>
+#include <webgpu/webgpu_cpp.h>
 
+#include <array>
+#include <cstdint>
 #include <memory>
-#include <string>
-#include <vector>
 
+#include "handle_ptr.h"
 #include "scene.h"
 
-// Per-container rendering resources: the swapchains of one spatial container and what is needed to
-// draw into them (uniforms, command buffer...). Every container submits its own layer in the same
-// frame, so containers can't share swapchains. Created by Renderer::CreateTarget; destroyed before
-// the session and before its Renderer.
-class RenderTarget {
+class RenderTarget;
+
+class Renderer
+{
 public:
-    virtual ~RenderTarget() = default;
+    explicit Renderer(JavaVM* vm) : _vm(vm) {}
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
 
-    // (Re)creates the swapchains for both eyes side by side, eyeWidth x eyeHeight each.
-    virtual bool EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) = 0;
-    virtual void DestroySwapchains() = 0;
+    // Creates the EGL context for the session binding and the WebGPU device.
+    bool initialize(XrInstance instance, XrSystemId systemId);
 
-    // Renders the scene and fills each view's subImage (and, if supported, chains layer depth info
-    // owned by the target). Returns false if nothing should be submitted this frame.
-    virtual bool Render(const EyeView (&eyes)[2], const SceneState& scene,
-                        XrCompositionLayerProjectionView (&views)[2]) = 0;
+    // Graphics binding structure to chain into XrSessionCreateInfo (valid after initialize).
+    const void* sessionBinding() const { return &_binding; }
+
+    // Resources for one more container (valid after initialize).
+    std::unique_ptr<RenderTarget> createTarget();
+
+private:
+    friend class RenderTarget;
+
+    bool _createEglContext();
+    bool _initializeDawn();
+    // (Re)creates the pipelines when a surface reports another format.
+    void _ensurePipelines(wgpu::TextureFormat format);
+
+    JavaVM* _vm = nullptr;
+    PFN_xrCreateSwapchainAndroidSurfaceKHR _xrCreateSwapchainAndroidSurfaceKHR = nullptr;
+
+    // Members are destroyed in reverse order: the Dawn objects (last created first), then EGL.
+
+    // EGL context used only to satisfy the session graphics binding.
+    EglDisplayPtr _eglDisplay;
+    EglContextPtr _eglContext;
+    EglSurfacePtr _eglSurface;
+    EGLConfig _eglConfig = nullptr;
+    XrGraphicsBindingOpenGLESAndroidKHR _binding{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
+
+    wgpu::Instance _instance;
+    wgpu::Adapter _adapter;
+    wgpu::Device _device;
+    wgpu::Queue _queue;
+    wgpu::BindGroupLayout _bindGroupLayout;
+    wgpu::Buffer _cubeVertexBuffer;
+    wgpu::Buffer _cubeIndexBuffer;
+    uint32_t _cubeIndexCount = 0;
+    wgpu::TextureFormat _surfaceFormat = wgpu::TextureFormat::Undefined;
+    wgpu::RenderPipeline _litPipeline;
+    wgpu::RenderPipeline _linePipeline;
 };
 
-// A graphics backend for the spatial containers. XrApp owns the OpenXR instance, session and
-// containers; the backend owns the GPU device, the graphics binding, the pipelines and the shared
-// geometry, and creates one RenderTarget per container.
-//
-// Call order: SelectInstanceExtensions -> (xrCreateInstance) -> Initialize -> SessionBinding ->
-// (xrCreateSession) -> CreateTarget per container -> per frame and container: EnsureSwapchains +
-// Render -> targets destroyed (before the session) -> destructor (after the session).
-class Renderer {
+// The surface swapchain, depth texture, uniforms and line vertices of one container. Every
+// container submits its own layer in the same frame, so containers can't share swapchains. The
+// device, pipelines and geometry come from the Renderer, which outlives every target.
+class RenderTarget
+{
 public:
-    enum class Backend { kWebGpu = 0, kVulkan = 1 };
+    explicit RenderTarget(Renderer& renderer);
+    ~RenderTarget() { destroySwapchains(); }
+    RenderTarget(const RenderTarget&) = delete;
+    RenderTarget& operator=(const RenderTarget&) = delete;
 
-    virtual ~Renderer() = default;
+    // (Re)creates the swapchain for both eyes side by side, eyeWidth x eyeHeight each.
+    bool ensureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight);
+    void destroySwapchains();
 
-    virtual const char* Name() const = 0;
+    // Renders the draw list and fills each view's subImage. Returns false if nothing should be
+    // submitted this frame.
+    bool render(const EyeViews& eyes, const SceneDraws& scene,
+                std::array<XrCompositionLayerProjectionView, 2>& views);
 
-    // Appends the OpenXR instance extensions this backend needs. Returns false if a required one
-    // is missing from `available`.
-    virtual bool SelectInstanceExtensions(const std::vector<std::string>& available,
-                                          std::vector<const char*>* enabled) = 0;
+private:
+    bool _configureSurface(ANativeWindowPtr window, uint32_t width, uint32_t height);
+    void _releaseSurface();
 
-    // Creates the GPU device for this OpenXR system.
-    virtual bool Initialize(XrInstance instance, XrSystemId systemId) = 0;
+    Renderer& _renderer;
+    uint32_t _eyeWidth = 0;
+    uint32_t _eyeHeight = 0;
+    bool _swapchainFailed = false;
 
-    // Graphics binding structure to chain into XrSessionCreateInfo (valid after Initialize).
-    virtual const void* SessionBinding() const = 0;
-
-    // Resources for one more container (valid after Initialize). Null on failure.
-    virtual std::unique_ptr<RenderTarget> CreateTarget() = 0;
+    // Destroyed in reverse declaration order: depth texture, Dawn surface, window, swapchain, the
+    // swapchain's Java Surface, then the buffers.
+    wgpu::Buffer _uniformBuffer;
+    wgpu::Buffer
+            _lineBuffer;  // The frame's line vertices (kMaxLineVertices), rewritten each frame.
+    wgpu::BindGroup _bindGroup;
+    GlobalRefPtr _surfaceRef;  // The swapchain's Java Surface.
+    XrSwapchainPtr _swapchain;
+    ANativeWindowPtr _window;
+    wgpu::Surface _surface;
+    wgpu::Texture _depthTexture;
 };
-
-std::unique_ptr<Renderer> CreateWebGpuRenderer(JavaVM* vm);  // webgpu_renderer.cpp
-std::unique_ptr<Renderer> CreateVulkanRenderer();            // vulkan_renderer.cpp
-
-inline std::unique_ptr<Renderer> CreateRenderer(Renderer::Backend backend, JavaVM* vm) {
-    return backend == Renderer::Backend::kVulkan ? CreateVulkanRenderer()
-                                                 : CreateWebGpuRenderer(vm);
-}

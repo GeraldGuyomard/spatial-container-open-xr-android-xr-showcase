@@ -17,29 +17,39 @@
 #include "scene.h"
 
 #include <algorithm>
-#include <array>
+#include <cassert>
 #include <cmath>
 #include <cstring>
 #include <utility>
 
-void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices) {
-    struct Face {
-        float normal[3], u[3], v[3], color[3];
+void buildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices)
+{
+    using Float3 = std::array<float, 3>;
+    class Face
+    {
+    public:
+        Float3 normal{};
+        Float3 u{};
+        Float3 v{};
+        Float3 color{};
     };
-    const Face faces[] = {
+    const std::array<Face, 6> faces{{
             {{1, 0, 0}, {0, 0, -1}, {0, 1, 0}, {0.92f, 0.30f, 0.25f}},
             {{-1, 0, 0}, {0, 0, 1}, {0, 1, 0}, {0.25f, 0.75f, 0.35f}},
             {{0, 1, 0}, {1, 0, 0}, {0, 0, -1}, {0.24f, 0.86f, 0.52f}},
             {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}, {0.95f, 0.75f, 0.20f}},
             {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}, {0.26f, 0.52f, 0.96f}},
             {{0, 0, -1}, {-1, 0, 0}, {0, 1, 0}, {0.70f, 0.40f, 0.90f}},
-    };
-    for (const Face& f : faces) {
+    }};
+    for (const Face& f : faces)
+    {
         const auto base = static_cast<uint16_t>(vertices->size());
-        constexpr std::pair<int, int> kCorners[] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
-        for (const auto& [su, sv] : kCorners) {
+        constexpr std::array<std::pair<int, int>, 4> kCorners{{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}};
+        for (const auto& [su, sv] : kCorners)
+        {
             Vertex vertex{};
-            for (int i = 0; i < 3; ++i) {
+            for (int i = 0; i < 3; ++i)
+            {
                 vertex.position[i] = f.normal[i] + su * f.u[i] + sv * f.v[i];
                 vertex.normal[i] = f.normal[i];
                 vertex.color[i] = f.color[i];
@@ -50,84 +60,154 @@ void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices) {
     }
 }
 
-std::vector<Vertex> BuildBoxEdges() {
-    std::vector<Vertex> lines;
-    const float color[3] = {1.0f, 1.0f, 1.0f};  // Tinted by the container's accent colour.
-    auto corner = [](int i) {
-        return std::array<float, 3>{i & 1 ? 1.f : -1.f, i & 2 ? 1.f : -1.f, i & 4 ? 1.f : -1.f};
-    };
-    for (int a = 0; a < 8; ++a) {
-        for (int bit : {1, 2, 4}) {
-            const int b = a | bit;
-            if (b == a) continue;
-            for (int end : {a, b}) {
-                const auto p = corner(end);
-                lines.push_back({{p[0], p[1], p[2]}, {0, 0, 0}, {color[0], color[1], color[2]}});
-            }
-        }
-    }
-    return lines;
-}
-
-void BuildEyeViews(const XrView (&views)[2], uint32_t eyeWidth, uint32_t eyeHeight,
-                   EyeView (&eyes)[2]) {
-    for (uint32_t eye = 0; eye < 2; ++eye) {
-        const Mat4 view = Mat4::FromPose(views[eye].pose).RigidInverse();
-        eyes[eye].viewProjection = Mat4::Projection(views[eye].fov, kNearZ, kFarZ) * view;
+EyeViews buildEyeViews(const std::array<XrView, 2>& views, uint32_t eyeWidth, uint32_t eyeHeight)
+{
+    EyeViews eyes{};
+    for (uint32_t eye = 0; eye < eyes.size(); ++eye)
+    {
+        const Mat4 view = Mat4::fromPose(views[eye].pose).rigidInverse();
+        eyes[eye].viewProjection = Mat4::projection(views[eye].fov, kNearZ, kFarZ) * view;
         eyes[eye].viewportX = eye * eyeWidth;
         eyes[eye].viewportY = 0;
         eyes[eye].viewportWidth = eyeWidth;
         eyes[eye].viewportHeight = eyeHeight;
     }
+    return eyes;
 }
 
-SceneState BuildScene(const SceneInput& in) {
-    // Fit the cube inside the container in bounded mode; fixed real-world size when immersive.
-    const float fit = in.infiniteBounds
-                              ? 0.3f
-                              : 0.4f * std::min({in.bounds.width, in.bounds.height, in.bounds.depth});
-    const float pulse = in.immersive ? 1.0f + 0.05f * std::sin(in.timeSeconds * 3.1416f) : 1.0f;
+namespace
+{
 
-    SceneState scene{};
-    scene.cubeModel = Mat4::RotationY(in.timeSeconds * 0.8f) *
-                      Mat4::RotationX(in.timeSeconds * 0.5f) * Mat4::Scale(fit * pulse);
-    scene.immersive = in.immersive;
-    scene.boundsHalf[0] = in.bounds.width * 0.5f;
-    scene.boundsHalf[1] = in.bounds.height * 0.5f;
-    scene.boundsHalf[2] = in.bounds.depth * 0.5f;
-    scene.showBounds = !in.immersive && !in.infiniteBounds;
-    scene.highlight = in.interactable;
+// Placed "containers": a box of this half size resting on the plane, with the cube inside.
+constexpr float kBoxHalf = 0.15f;
+constexpr float kCubeHalf = 0.4f * 2.0f * kBoxHalf;  // Same proportion as the original content.
+constexpr float kSpawnSeconds = 0.3f;                // Grow-in animation.
+constexpr float kRingRadius = 0.03f;
+constexpr int kRingSegments = 16;
 
-    // Not rotating; slightly enlarged while a hand aims at it.
-    const float toggleHalf = in.toggleHalfExtent * (in.toggleHovered ? 1.2f : 1.0f);
-    scene.toggleCubeModel = Mat4::Scale(toggleHalf);
-    scene.toggleCubeModel.m[12] = in.toggleCenter.x;
-    scene.toggleCubeModel.m[13] = in.toggleCenter.y;
-    scene.toggleCubeModel.m[14] = in.toggleCenter.z;
-    std::memcpy(scene.accent, in.accent, sizeof(scene.accent));
-    return scene;
+using Color = std::array<float, 3>;
+constexpr Color kPlaneColor{0.30f, 0.80f, 0.95f};
+constexpr Color kVerticalPlaneColor{0.90f, 0.35f, 0.85f};
+constexpr Color kBoxColor{0.30f, 0.90f, 1.00f};
+constexpr Color kRayHitColor{1.00f, 1.00f, 1.00f};
+constexpr Color kRayMissColor{0.45f, 0.45f, 0.50f};
+constexpr Color kMarkerColor{1.00f, 0.85f, 0.25f};
+constexpr Color kExitColor{0.95f, 0.25f, 0.25f};
+constexpr Color kExitHoverColor{1.00f, 0.60f, 0.55f};
+
+void addLine(std::vector<Vertex>* lines, const XrVector3f& a, const XrVector3f& b,
+             const Color& color)
+{
+    if (lines->size() + 2 > kMaxLineVertices) return;
+    for (const XrVector3f& p : {a, b}) lines->push_back({{p.x, p.y, p.z}, {0, 0, 0}, color});
 }
 
-void PackUniforms(const EyeView (&eyes)[2], const SceneState& scene, uint8_t* out) {
-    std::memset(out, 0, kUniformBufferSize);
-    const float brightness = scene.highlight ? 1.25f : 1.0f;
-    const float sceneTint[4] = {brightness, brightness, brightness, scene.immersive ? 1.0f : 0.0f};
-    const float* a = scene.accent;
-    const float boundsTint[4] = {a[0] * brightness, a[1] * brightness, a[2] * brightness, 0.0f};
-    const float toggleTint[4] = {a[0], a[1], a[2], 2.0f};  // w = 2: white base, times the accent.
-    const Mat4 boundsModel =
-            Mat4::Scale(scene.boundsHalf[0], scene.boundsHalf[1], scene.boundsHalf[2]);
-
-    auto write = [&](uint32_t eye, DrawSlot slot, const Mat4& model, const float (&tint)[4]) {
-        Uniforms u{};
-        std::memcpy(u.mvp, (eyes[eye].viewProjection * model).m, sizeof(u.mvp));
-        std::memcpy(u.model, model.m, sizeof(u.model));
-        std::memcpy(u.tint, tint, sizeof(u.tint));
-        std::memcpy(out + UniformOffset(eye, slot), &u, sizeof(u));
+// The 12 edges of an axis-aligned box.
+void addBoxEdges(std::vector<Vertex>* lines, const XrVector3f& center, float half,
+                 const Color& color)
+{
+    auto corner = [&](int i)
+    {
+        return center + XrVector3f{(i & 1) != 0 ? half : -half, (i & 2) != 0 ? half : -half,
+                                   (i & 4) != 0 ? half : -half};
     };
-    for (uint32_t eye = 0; eye < 2; ++eye) {
-        write(eye, kSlotCube, scene.cubeModel, sceneTint);
-        write(eye, kSlotBounds, boundsModel, boundsTint);
-        write(eye, kSlotToggle, scene.toggleCubeModel, toggleTint);
+    for (int a = 0; a < 8; ++a)
+    {
+        for (int bit : {1, 2, 4})
+        {
+            if ((a & bit) == 0) addLine(lines, corner(a), corner(a | bit), color);
+        }
+    }
+}
+
+// A flat ring on the surface at `center`, plus a short tick along the normal. While pinching,
+// spokes fill it in.
+void addHitMarker(std::vector<Vertex>* lines, const XrVector3f& center, const XrVector3f& normal,
+                  bool pinching)
+{
+    const XrVector3f reference =
+            std::fabs(normal.x) < 0.9f ? XrVector3f{1, 0, 0} : XrVector3f{0, 0, 1};
+    const XrVector3f u = normalize(cross(normal, reference));
+    const XrVector3f v = cross(normal, u);
+    const XrVector3f lifted = center + normal * 0.003f;  // Avoid z-fighting with the plane.
+    auto onRing = [&](int i)
+    {
+        const float angle = 2.0f * 3.14159265f * static_cast<float>(i) / kRingSegments;
+        return lifted + u * (kRingRadius * std::cos(angle)) + v * (kRingRadius * std::sin(angle));
+    };
+    for (int i = 0; i < kRingSegments; ++i)
+    {
+        addLine(lines, onRing(i), onRing(i + 1), kMarkerColor);
+        if (pinching && i % 2 == 0) addLine(lines, lifted, onRing(i), kMarkerColor);
+    }
+    addLine(lines, lifted, lifted + normal * 0.05f, kMarkerColor);
+}
+
+}  // namespace
+
+void buildScene(const SceneInput& in, SceneDraws* out)
+{
+    out->draws.clear();
+    out->lines.clear();
+    std::vector<Vertex>& lines = out->lines;
+
+    for (const ScenePlane& plane : in.planes)
+    {
+        for (size_t i = 0; i < plane.corners.size(); ++i)
+        {
+            addLine(&lines, plane.corners[i], plane.corners[(i + 1) % plane.corners.size()],
+                    plane.vertical ? kVerticalPlaneColor : kPlaneColor);
+        }
+    }
+    for (const SceneRay& ray : in.rays)
+    {
+        if (!ray.visible) continue;
+        addLine(&lines, ray.origin, ray.end, ray.hit ? kRayHitColor : kRayMissColor);
+        if (ray.hit) addHitMarker(&lines, ray.end, ray.hitNormal, ray.pinching);
+    }
+
+    if (in.exitButton.visible)
+    {
+        // A square with a cross: "leave immersive mode".
+        const std::array<XrVector3f, 4>& c = in.exitButton.corners;
+        const Color& color = in.exitButton.hovered ? kExitHoverColor : kExitColor;
+        for (size_t i = 0; i < c.size(); ++i) addLine(&lines, c[i], c[(i + 1) % c.size()], color);
+        addLine(&lines, c[0], c[2], color);
+        addLine(&lines, c[1], c[3], color);
+    }
+
+    // One draw for every line, already in world space.
+    out->draws.push_back({Draw::Mesh::Lines, in.worldToContainer, {1.0f, 1.0f, 1.0f, 0.0f}});
+
+    for (const SceneCube& cube : in.cubes)
+    {
+        if (out->draws.size() >= kMaxDraws) break;
+        const float age = in.timeSeconds - cube.spawnSeconds;
+        const float grow = std::clamp(age / kSpawnSeconds, 0.0f, 1.0f);
+        const XrVector3f center = cube.base + XrVector3f{0.0f, kBoxHalf, 0.0f};
+        addBoxEdges(&lines, center, kBoxHalf * grow, kBoxColor);
+        const Mat4 model = in.worldToContainer * Mat4::translation(center) *
+                           Mat4::rotationY(age * 0.8f) * Mat4::rotationX(age * 0.5f) *
+                           Mat4::scale(kCubeHalf * grow);
+        out->draws.push_back({Draw::Mesh::Cube, model, {1.0f, 1.0f, 1.0f, 0.0f}});
+    }
+}
+
+void packUniforms(const EyeViews& eyes, const SceneDraws& scene, std::span<uint8_t> out)
+{
+    assert(out.size() >= kUniformBufferSize);
+    std::fill(out.begin(), out.end(), uint8_t{0});
+    for (uint32_t eye = 0; eye < eyes.size(); ++eye)
+    {
+        for (uint32_t i = 0; i < scene.draws.size() && i < kMaxDraws; ++i)
+        {
+            const Draw& draw = scene.draws[i];
+            Uniforms u{};
+            u.mvp.m = (eyes[eye].viewProjection * draw.model).m;
+            u.model.m = draw.model.m;
+            u.tint.v = draw.tint;
+            // Uniforms is trivially copyable, laid out like the WGSL struct (shader_types.h).
+            std::memcpy(out.data() + uniformOffset(eye, i), &u, sizeof(u));
+        }
     }
 }

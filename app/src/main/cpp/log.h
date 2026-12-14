@@ -18,8 +18,8 @@
 
 #include <android/log.h>
 
-// Every log line of the demo, native and Kotlin, uses this tag (see LogTag in ContainerRenderer.kt),
-// so `adb logcat -s SCDemo` shows only the demo's own messages.
+// Every log line of the demo, native and Kotlin, uses this tag (see LogTag in
+// ContainerRenderer.kt), so `adb logcat -s SCDemo` shows only the demo's own messages.
 #define SCDEMO_TAG "SCDemo"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, SCDEMO_TAG, __VA_ARGS__)
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, SCDEMO_TAG, __VA_ARGS__)

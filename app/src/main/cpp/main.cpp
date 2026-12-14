@@ -15,9 +15,10 @@
  */
 
 // Spatial Container demo: a self-rendering OpenXR spatial container whose content is drawn with
-// WebGPU (Dawn) or Vulkan, driven from a Kotlin activity that also shows a Compose XR SpatialPanel. The
-// OpenXR frame loop runs on its own thread. Aim at the white cube and pinch, or press the panel's
-// button, to toggle between bounded and immersive modes.
+// WebGPU (Dawn), driven from a Kotlin activity that also shows a Compose XR SpatialPanel. The
+// OpenXR frame loop runs on its own thread. It outlines the horizontal planes found in the room,
+// draws a ray from each pointing hand, and places a rotating cube wherever the user pinches on a
+// plane.
 
 #include <jni.h>
 
@@ -26,23 +27,26 @@
 #include <mutex>
 #include <thread>
 
+#include "handle_ptr.h"
 #include "log.h"
 #include "xr_app.h"
 
-namespace {
+namespace
+{
 
 JavaVM* gVm = nullptr;
-jobject gActivity = nullptr;
+GlobalRefPtr gActivity;
 std::thread gThread;
 std::atomic<bool> gStop{false};
-std::atomic<int> gBackend{static_cast<int>(Renderer::Backend::kWebGpu)};
-std::mutex gLifecycleMutex;  // Serializes start/stop/switch (switch runs off the UI thread).
+std::mutex gLifecycleMutex;  // Serializes start and stop.
 std::mutex gAppMutex;
 XrApp* gApp = nullptr;  // Guarded by gAppMutex; owned by the render thread.
 
-void RenderLoop(Renderer::Backend backend) {
-    XrApp xrApp(gVm, gActivity, backend);
-    if (!xrApp.Initialize()) {
+void renderLoop()
+{
+    XrApp xrApp(gVm, gActivity.get());
+    if (!xrApp.initialize())
+    {
         LOGE("Initialization failed");
         return;
     }
@@ -51,11 +55,15 @@ void RenderLoop(Renderer::Backend backend) {
         gApp = &xrApp;
     }
     bool exitRequested = false;
-    while (!gStop && !exitRequested) {
-        xrApp.PollEvents(&exitRequested);
-        if (xrApp.IsSessionRunning()) {
-            xrApp.RenderFrame();
-        } else {
+    while (!gStop && !exitRequested)
+    {
+        xrApp.pollEvents(&exitRequested);
+        if (xrApp.isSessionRunning())
+        {
+            xrApp.renderFrame();
+        }
+        else
+        {
             std::this_thread::sleep_for(std::chrono::milliseconds(50));
         }
     }
@@ -64,12 +72,8 @@ void RenderLoop(Renderer::Backend backend) {
     // xrApp is destroyed here, on the thread that created it.
 }
 
-void StartLoop() {
-    gStop = false;
-    gThread = std::thread(RenderLoop, static_cast<Renderer::Backend>(gBackend.load()));
-}
-
-void StopLoop() {
+void stopLoop()
+{
     gStop = true;
     if (gThread.joinable()) gThread.join();
 }
@@ -77,51 +81,58 @@ void StopLoop() {
 }  // namespace
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeStart(JNIEnv* env, jobject, jobject activity) {
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeStart(JNIEnv* env, jobject,
+                                                                       jobject activity)
+{
     std::lock_guard<std::mutex> lock(gLifecycleMutex);
     if (gThread.joinable()) return;
     env->GetJavaVM(&gVm);
-    gActivity = env->NewGlobalRef(activity);
-    StartLoop();
+    gActivity = GlobalRefPtr(env->NewGlobalRef(activity), GlobalRefDeleter{gVm});
+    gStop = false;
+    gThread = std::thread(renderLoop);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeStop(JNIEnv* env, jobject) {
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeStop(JNIEnv*, jobject)
+{
     std::lock_guard<std::mutex> lock(gLifecycleMutex);
-    StopLoop();
-    if (gActivity != nullptr) {
-        env->DeleteGlobalRef(gActivity);
-        gActivity = nullptr;
-    }
-}
-
-// The graphics binding is fixed when the OpenXR session is created, so switching backend tears down
-// the whole OpenXR app (session and container) and starts a new one with the other renderer.
-// Blocks until the old session is torn down: call it off the UI thread.
-extern "C" JNIEXPORT void JNICALL
-Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeSetBackend(JNIEnv*, jobject, jint backend) {
-    std::lock_guard<std::mutex> lock(gLifecycleMutex);
-    if (backend == gBackend) return;
-    gBackend = backend;
-    if (gActivity == nullptr) return;  // Not started yet: used on the next start.
-    LOGI("Switching renderer: restarting the OpenXR session");
-    StopLoop();
-    StartLoop();
+    stopLoop();
+    gActivity.reset();
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetBackend(JNIEnv*, jobject) {
-    return gBackend;
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetHorizontalPlaneCount(JNIEnv*,
+                                                                                         jobject)
+{
+    std::lock_guard<std::mutex> lock(gAppMutex);
+    return gApp != nullptr ? gApp->horizontalPlaneCount() : 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetVerticalPlaneCount(JNIEnv*,
+                                                                                       jobject)
+{
+    std::lock_guard<std::mutex> lock(gAppMutex);
+    return gApp != nullptr ? gApp->verticalPlaneCount() : 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetPlacedCount(JNIEnv*, jobject)
+{
+    std::lock_guard<std::mutex> lock(gAppMutex);
+    return gApp != nullptr ? gApp->placedCount() : 0;
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeToggleBoundsMode(JNIEnv*, jobject) {
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeRequestImmersive(JNIEnv*, jobject)
+{
     std::lock_guard<std::mutex> lock(gAppMutex);
-    if (gApp != nullptr) gApp->RequestToggle();
+    if (gApp != nullptr) gApp->requestImmersive();
 }
 
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeIsImmersive(JNIEnv*, jobject) {
+extern "C" JNIEXPORT void JNICALL
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeClearPlaced(JNIEnv*, jobject)
+{
     std::lock_guard<std::mutex> lock(gAppMutex);
-    return gApp != nullptr && gApp->IsImmersive();
+    if (gApp != nullptr) gApp->requestClear();
 }

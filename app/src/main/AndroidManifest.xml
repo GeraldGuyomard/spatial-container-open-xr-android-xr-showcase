@@ -22,6 +22,8 @@
 
     <uses-permission android:name="android.permission.HEAD_TRACKING" />
     <uses-permission android:name="android.permission.HAND_TRACKING" />
+    <!-- Plane detection (XR_EXT_spatial_plane_tracking). -->
+    <uses-permission android:name="android.permission.SCENE_UNDERSTANDING_COARSE" />
     <!-- Lets the OpenXR loader query the runtime broker for the active runtime. -->
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />
@@ -66,7 +68,7 @@
             android:resizeableActivity="true">
             <property
                 android:name="org.khronos.openxr.PROPERTY_ACTIVITY_HINT_XR_SPATIAL_CONTAINER_USED_BOUNDS_MODES"
-                android:value="XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT|XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT" />
+                android:value="XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT" />
         </activity>
     </application>
 </manifest>

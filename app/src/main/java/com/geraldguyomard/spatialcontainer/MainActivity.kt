@@ -17,12 +17,16 @@
 package com.geraldguyomard.spatialcontainer
 
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
@@ -32,9 +36,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -47,10 +51,14 @@ import androidx.xr.compose.subspace.layout.height
 import androidx.xr.compose.subspace.layout.movable
 import androidx.xr.compose.subspace.layout.resizable
 import androidx.xr.compose.subspace.layout.width
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+
+// Android XR permissions, as strings: not every compile SDK has them in android.Manifest.
+private const val HandTracking = "android.permission.HAND_TRACKING"
+private const val SceneUnderstanding = "android.permission.SCENE_UNDERSTANDING_COARSE"
+
+/** Which features the user allowed; null until both permission requests are answered. */
+private data class Permissions(val hands: Boolean, val planes: Boolean)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,37 +66,66 @@ class MainActivity : ComponentActivity() {
         Log.i(LogTag, "MainActivity created")
         setContent {
             MaterialTheme {
+                var permissions by remember { mutableStateOf(grantedPermissions()) }
+                val launcher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions()
+                ) { results ->
+                    Log.i(LogTag, "Permission results: $results")
+                    permissions = Permissions(
+                        hands = results[HandTracking] ?: isGranted(HandTracking),
+                        planes = results[SceneUnderstanding] ?: isGranted(SceneUnderstanding),
+                    )
+                }
+                LaunchedEffect(Unit) {
+                    if (permissions == null) {
+                        launcher.launch(arrayOf(HandTracking, SceneUnderstanding))
+                    }
+                }
                 Subspace {
                     SpatialPanel(
-                        SubspaceModifier.width(480.dp).height(400.dp).movable().resizable()
+                        SubspaceModifier.width(480.dp).height(480.dp).movable().resizable()
                     ) {
-                        ControlPanel()
+                        ControlPanel(permissions)
                     }
                     // The OpenXR container runs in its own activity so this one stays a plain
                     // Compose XR activity (an activity that renders with OpenXR loses its panels).
                     // The hosted activity's own 2D window is only a gray placeholder: the container
                     // is drawn separately by OpenXR. Keep its panel tiny so it is effectively hidden.
-                    val controller = rememberSpatialActivityPanelController(
-                        Intent(this@MainActivity, ContainerActivity::class.java)
-                    )
-                    SpatialActivityPanel(controller, SubspaceModifier.width(1.dp).height(1.dp))
+                    // It starts once the permissions are answered, so OpenXR sees the final grants.
+                    if (permissions != null) {
+                        val controller = rememberSpatialActivityPanelController(
+                            Intent(this@MainActivity, ContainerActivity::class.java)
+                        )
+                        SpatialActivityPanel(controller, SubspaceModifier.width(1.dp).height(1.dp))
+                    }
                 }
             }
         }
     }
+
+    private fun isGranted(permission: String): Boolean =
+        checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    /** The current grants if both are already given, else null (they need asking). */
+    private fun grantedPermissions(): Permissions? =
+        if (isGranted(HandTracking) && isGranted(SceneUnderstanding)) {
+            Permissions(hands = true, planes = true)
+        } else {
+            null
+        }
 }
 
 @Composable
-private fun ControlPanel() {
-    var immersive by remember { mutableStateOf(false) }
-    var backend by remember { mutableStateOf(ContainerRenderer.Backend.WEBGPU) }
-    var switching by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    // The mode is owned by the native container; poll it so the panel follows system changes too.
+private fun ControlPanel(permissions: Permissions?) {
+    var horizontalPlanes by remember { mutableIntStateOf(0) }
+    var verticalPlanes by remember { mutableIntStateOf(0) }
+    var placed by remember { mutableIntStateOf(0) }
+    // The counts are owned by the native container; poll them.
     LaunchedEffect(Unit) {
         while (true) {
-            immersive = ContainerRenderer.isImmersive()
-            backend = ContainerRenderer.backend()
+            horizontalPlanes = ContainerRenderer.horizontalPlaneCount()
+            verticalPlanes = ContainerRenderer.verticalPlaneCount()
+            placed = ContainerRenderer.placedCount()
             delay(200)
         }
     }
@@ -98,30 +135,28 @@ private fun ControlPanel() {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Spatial Container showcase", style = MaterialTheme.typography.headlineSmall)
-            Text("Container 1 (cyan) mode: ${if (immersive) "immersive" else "bounded"}")
-            Button(onClick = { ContainerRenderer.toggleBoundsMode() }) {
-                Text(if (immersive) "Switch to bounded" else "Switch to immersive")
-            }
-            Text(
-                "Renderer: ${backend.label}" +
-                    if (backend == ContainerRenderer.Backend.VULKAN) " (with layer depth)" else "",
-            )
-            val other =
-                if (backend == ContainerRenderer.Backend.WEBGPU) ContainerRenderer.Backend.VULKAN
-                else ContainerRenderer.Backend.WEBGPU
-            Button(
-                enabled = !switching,
-                onClick = {
-                    switching = true
-                    scope.launch {
-                        // Recreates the OpenXR session: keep it off the main thread.
-                        withContext(Dispatchers.Default) { ContainerRenderer.setBackend(other) }
-                        backend = ContainerRenderer.backend()
-                        switching = false
+            when {
+                permissions == null -> Text("Waiting for the hand tracking and scene permissions…")
+                else -> {
+                    Text("Look around to find floors, tables and walls, then point at a table or the floor and pinch to place a cube.")
+                    if (!permissions.planes) Text("Scene permission denied: planes are off.")
+                    if (!permissions.hands) Text("Hand tracking permission denied: pinch is off.")
+                    Text("Planes: $horizontalPlanes horizontal (cyan) · $verticalPlanes vertical (magenta)")
+                    Text("Placed: $placed")
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = { ContainerRenderer.requestImmersive() }) {
+                            Text("Go immersive")
+                        }
+                        Button(onClick = { ContainerRenderer.clearPlaced() }, enabled = placed > 0) {
+                            Text("Clear")
+                        }
                     }
-                },
-            ) {
-                Text(if (switching) "Switching…" else "Switch to ${other.label}")
+                    Text(
+                        "To come back from immersive: turn your left palm toward you, point at " +
+                            "the red button above it with your right hand and pinch.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
             }
         }
     }

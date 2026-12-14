@@ -16,136 +16,178 @@
 
 #pragma once
 
+#include <EGL/egl.h>
 #include <jni.h>
-
-#include <atomic>
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 
+#include <array>
+#include <atomic>
 #include <memory>
 #include <vector>
 
+#include "hand_input.h"
+#include "handle_ptr.h"
+#include "plane_tracker.h"
 #include "renderer.h"
 
-// Owns the OpenXR instance/session and several self-rendering Spatial Containers showing the same
-// scene. Each container has its own state and render target; everything else is shared.
-class XrApp {
+// Owns the OpenXR instance and session and one self-rendering, bounded Spatial Container. The
+// container draws, around the user, the horizontal planes found in the room (PlaneTracker), a ray
+// from each pointing hand with a marker where it hits a plane (HandInput), and a rotating cube in
+// a wireframe box wherever the user pinches on a plane.
+//
+// Planes, hands and cubes all live in a fixed world space (a LOCAL reference space). The
+// container's own space follows the container, which the user can move with its system handle, so
+// each frame the world is located in the container's space and drawn through that transform: the
+// content stays put in the room whatever happens to the container.
+class XrApp
+{
 public:
-    // Number of containers created at start (identical content, different accent colours).
-    static constexpr int kContainerCount = 2;
-
-    XrApp(JavaVM* vm, jobject activity, Renderer::Backend backend)
-        : vm_(vm), activity_(activity), backend_(backend) {}
+    XrApp(JavaVM* vm, jobject activity) : _vm(vm), _activity(activity) {}
     ~XrApp();
+    XrApp(const XrApp&) = delete;
+    XrApp& operator=(const XrApp&) = delete;
 
-    bool Initialize();
+    bool initialize();
     // Processes OpenXR events. Sets *exitRequested when the app should quit.
-    void PollEvents(bool* exitRequested);
-    bool IsSessionRunning() const { return sessionRunning_; }
-    // Thread-safe: called from the UI thread. Acts on the first container.
-    void RequestToggle() { toggleRequested_ = true; }
-    bool IsImmersive() const { return immersive_; }
-    void RenderFrame();
-    const char* RendererName() const { return renderer_ ? renderer_->Name() : "none"; }
+    void pollEvents(bool* exitRequested);
+    bool isSessionRunning() const { return _sessionRunning; }
+    void renderFrame();
+
+    // Thread-safe: called from the UI thread.
+    void requestClear() { _clearRequested = true; }
+    void requestImmersive() { _immersiveRequested = true; }
+    int horizontalPlaneCount() const { return _horizontalPlaneCount; }
+    int verticalPlaneCount() const { return _verticalPlaneCount; }
+    int placedCount() const { return _placedCount; }
 
 private:
-    // One spatial container and its per-container state.
-    struct Container {
-        int id = 0;  // 1-based, used in logs.
-        float accent[3] = {1.0f, 1.0f, 1.0f};
-        XrSpatialContainerEXT handle = XR_NULL_HANDLE;
-        XrSpace space = XR_NULL_HANDLE;
-        std::unique_ptr<RenderTarget> target;
-        bool visible = false;
-        bool interactable = false;
-        bool rendering = false;
-        bool closed = false;
-        bool lastCanSubmit = false;
-        bool toggleHovered = false;
-        XrSpatialContainerBoundsModeEXT boundsMode = XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT;
-        XrExtent3Df bounds = {0.6f, 0.6f, 0.6f};
-        bool infiniteBounds = false;
-        // Last values logged for BOUNDS_CHANGED, to skip repeated identical events.
-        XrExtent3Df lastLoggedBounds = {0, 0, 0};
-        XrSpatialContainerBoundsModeEXT lastLoggedBoundsMode =
-                XR_SPATIAL_CONTAINER_BOUNDS_MODE_MAX_ENUM_EXT;
-        bool lastLoggedInfinite = false;
-
-        bool Immersive() const {
-            return boundsMode == XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT;
-        }
-    };
-
-    // What one container submits in xrEndFrame; must stay alive until that call.
-    struct ContainerSubmission {
+    // What the container submits in xrEndFrame; must stay alive until that call.
+    class ContainerSubmission
+    {
+    public:
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         XrSpatialContainerCompositionLayerViewConfigurationEXT viewConfig{
                 XR_TYPE_SPATIAL_CONTAINER_COMPOSITION_LAYER_VIEW_CONFIGURATION_EXT};
-        XrCompositionLayerProjectionView views[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
-                                                     {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+        std::array<XrCompositionLayerProjectionView, 2> views{
+                XrCompositionLayerProjectionView{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
+                XrCompositionLayerProjectionView{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
         const XrCompositionLayerBaseHeader* layer = nullptr;
         XrSpatialContainerLayerVolumeClippingEXT clipping{
                 XR_TYPE_SPATIAL_CONTAINER_LAYER_VOLUME_CLIPPING_EXT};
     };
 
-    bool CreateInstance();
-    bool InitializeSystem();
-    bool CreateSession();
-    void CreateActions();
-    bool CreateContainer(Container& container);
-    void DestroyContainer(Container& container);
-    Container* FindContainer(XrSpatialContainerEXT handle);
-    void HandleContainerEvent(const XrEventDataBuffer& event);
-    void PollActions(XrTime now);
-    XrVector3f ToggleCubeCenter(const Container& container) const;
-    bool AimHitsToggleCube(const Container& container, const XrPosef& aim) const;
-    void RequestBoundsMode(Container& container, XrSpatialContainerBoundsModeEXT mode);
-    void ToggleBoundsMode(Container& container);
-    void UpdateRenderingState(Container& container);
-    // Renders one container; returns true and fills `submission` if it has a layer this frame.
-    bool RenderContainer(Container& container, XrTime displayTime, ContainerSubmission* submission);
+    bool _createInstance();
+    bool _initializeSystem();
+    bool _createSession();
+    void _createActions();
+    bool _createWorldSpace();
+    void _requestBoundsMode(XrSpatialContainerBoundsModeEXT mode);
+    // Places the exit button above the left palm while immersive, and checks the right hand's ray
+    // against it. Returns true if the right hand pinched it this frame.
+    bool _updateExitButton(XrTime time);
+    bool _createContainer();
+    void _destroyContainer();
+    void _handleContainerEvent(const XrEventDataBuffer& event);
+    void _syncActions();
+    // Hover hits, pinch placements and the panel's Clear request.
+    void _updateInteraction(XrTime time);
+    void _updateRenderingState();
+    SceneInput _buildSceneInput(float timeSeconds) const;
+    // Renders the container; returns true and fills `submission` if it has a layer this frame.
+    bool _renderContainer(XrTime displayTime, ContainerSubmission* submission);
+    float _seconds(XrTime time) const;
 
-    // Half extent of the toggle cube, in meters.
-    static constexpr float kToggleCubeHalf = 0.04f;
+    // A cube placed with a pinch, in world space.
+    class PlacedCube
+    {
+    public:
+        XrVector3f base{};
+        XrTime placedAt = 0;
+    };
+    static constexpr size_t kMaxPlaced = 32;
 
-    JavaVM* vm_;
-    jobject activity_;  // Global ref owned by the caller.
-    Renderer::Backend backend_;
-    std::atomic<bool> toggleRequested_{false};
-    std::atomic<bool> immersive_{false};  // Mirrors the first container, for the UI.
-    JNIEnv* env_ = nullptr;
+    // The exit button, in world space: a square facing the head.
+    class ExitButton
+    {
+    public:
+        bool visible = false;
+        bool hovered = false;
+        XrVector3f center{};
+        XrVector3f normal{};  // Toward the head.
+        XrVector3f right{};
+        XrVector3f up{};
+        float distance = 0.0f;  // Along the right hand's ray, when hovered.
+        XrVector3f hitPoint{};
+    };
 
-    XrInstance instance_ = XR_NULL_HANDLE;
-    XrSystemId systemId_ = XR_NULL_SYSTEM_ID;
-    XrSession session_ = XR_NULL_HANDLE;
-    XrSessionState sessionState_ = XR_SESSION_STATE_UNKNOWN;
-    bool sessionRunning_ = false;
-    XrEnvironmentBlendMode blendMode_ = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-    XrViewConfigurationType viewConfigType_ = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
-    std::vector<XrViewConfigurationView> configViews_;
-    bool hasHandInteraction_ = false;
-    // Initial bounds mode of new containers (immersive if the system has no bounded mode).
-    XrSpatialContainerBoundsModeEXT initialBoundsMode_ = XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT;
+    JavaVM* _vm = nullptr;
+    jobject _activity = nullptr;  // Global ref owned by the caller.
+    std::atomic<bool> _clearRequested{false};
+    std::atomic<bool> _immersiveRequested{false};
+    std::atomic<int> _horizontalPlaneCount{0};
+    std::atomic<int> _verticalPlaneCount{0};
+    std::atomic<int> _placedCount{0};
 
-    std::vector<std::unique_ptr<Container>> containers_;
+    XrSystemId _systemId = XR_NULL_SYSTEM_ID;
+    XrSessionState _sessionState = XR_SESSION_STATE_UNKNOWN;
+    bool _sessionRunning = false;
+    XrEnvironmentBlendMode _blendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    XrViewConfigurationType _viewConfigType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    std::vector<XrViewConfigurationView> _configViews;
+    bool _hasHandInteraction = false;
+    bool _hasHandTracking = false;
+    bool _hasPlaneTracking = false;
+    bool _hasPlaneSubsumedBy = false;  // XR_ANDROID_spatial_component_subsumed_by.
+    XrTime _startTime = 0;
 
-    XrActionSet actionSet_ = XR_NULL_HANDLE;
-    XrAction selectAction_ = XR_NULL_HANDLE;
-    XrAction aimAction_ = XR_NULL_HANDLE;
-    XrPath handPaths_[2] = {XR_NULL_PATH, XR_NULL_PATH};
-    XrSpace aimSpaces_[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};
+    // Container state, from the runtime's events.
+    bool _visible = false;
+    bool _interactable = false;
+    bool _rendering = false;
+    bool _closed = false;
+    bool _lastCanSubmit = false;
+    bool _worldLocated = true;
+    XrSpatialContainerBoundsModeEXT _boundsMode = XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT;
 
-    std::unique_ptr<Renderer> renderer_;
+    // Interaction state, in world space.
+    std::vector<PlacedCube> _placed;
+    std::array<PlaneHit, 2> _hits{};
+    std::array<bool, 2> _hitValid{};
+    ExitButton _exitButton{};
 
-    PFN_xrCreateSpatialContainerEXT xrCreateSpatialContainerEXT_ = nullptr;
-    PFN_xrDestroySpatialContainerEXT xrDestroySpatialContainerEXT_ = nullptr;
-    PFN_xrCreateSpatialContainerSpaceEXT xrCreateSpatialContainerSpaceEXT_ = nullptr;
-    PFN_xrRequestSpatialContainerVisibleEXT xrRequestSpatialContainerVisibleEXT_ = nullptr;
-    PFN_xrRequestSpatialContainerBoundsModeEXT xrRequestSpatialContainerBoundsModeEXT_ = nullptr;
-    PFN_xrGetSpatialContainerBoundsEXT xrGetSpatialContainerBoundsEXT_ = nullptr;
+    // Actions belong to _actionSet and are destroyed with it.
+    XrAction _aimAction = XR_NULL_HANDLE;
+    std::array<XrPath, 2> _handPaths{XR_NULL_PATH, XR_NULL_PATH};
+
+    // Owned objects. Members are destroyed in reverse declaration order, so the order below is
+    // the teardown order read bottom-up: the container (its render target, space and handle), the
+    // hand trackers, the plane tracker, the world and aim spaces and action set, the session, the
+    // GPU device (after the session that used it), the instance, and last the thread's JNI
+    // attachment (global refs are deleted through it until then).
+    AttachedJniEnvPtr _env;
+    XrInstancePtr _instance;
+    std::unique_ptr<Renderer> _renderer;
+    XrSessionPtr _session;
+    XrActionSetPtr _actionSet;
+    std::array<XrSpacePtr, 2> _aimSpaces;
+    XrSpacePtr _worldSpace;
+    XrSpacePtr _viewSpace;  // The head, to turn the exit button toward it.
+    std::unique_ptr<PlaneTracker> _planeTracker;
+    std::unique_ptr<HandInput> _handInput;
+    XrSpatialContainerPtr _container;
+    XrSpacePtr _containerSpace;
+    std::unique_ptr<RenderTarget> _target;
+
+    PFN_xrCreateSpatialContainerEXT _xrCreateSpatialContainerEXT = nullptr;
+    PFN_xrDestroySpatialContainerEXT _xrDestroySpatialContainerEXT = nullptr;
+    PFN_xrCreateSpatialContainerSpaceEXT _xrCreateSpatialContainerSpaceEXT = nullptr;
+    PFN_xrRequestSpatialContainerVisibleEXT _xrRequestSpatialContainerVisibleEXT = nullptr;
+    PFN_xrRequestSpatialContainerBoundsModeEXT _xrRequestSpatialContainerBoundsModeEXT = nullptr;
+    PFN_xrGetSpatialContainerBoundsEXT _xrGetSpatialContainerBoundsEXT = nullptr;
     PFN_xrEnumerateSupportedSpatialContainerGraphicsPresentationsEXT
-            xrEnumerateSupportedSpatialContainerGraphicsPresentationsEXT_ = nullptr;
-    PFN_xrBeginSpatialContainerRenderingEXT xrBeginSpatialContainerRenderingEXT_ = nullptr;
-    PFN_xrEndSpatialContainerRenderingEXT xrEndSpatialContainerRenderingEXT_ = nullptr;
-    PFN_xrLocateSpatialContainerViewsEXT xrLocateSpatialContainerViewsEXT_ = nullptr;
+            _xrEnumerateSupportedSpatialContainerGraphicsPresentationsEXT = nullptr;
+    PFN_xrBeginSpatialContainerRenderingEXT _xrBeginSpatialContainerRenderingEXT = nullptr;
+    PFN_xrEndSpatialContainerRenderingEXT _xrEndSpatialContainerRenderingEXT = nullptr;
+    PFN_xrLocateSpatialContainerViewsEXT _xrLocateSpatialContainerViewsEXT = nullptr;
 };

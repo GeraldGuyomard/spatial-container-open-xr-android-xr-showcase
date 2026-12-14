@@ -23,16 +23,11 @@ import android.util.Log
 const val LogTag = "SCDemo"
 
 /**
- * Native OpenXR spatial container, rendered with WebGPU (Dawn) or directly with Vulkan. It runs its
- * own frame loop on a native thread, next to the activity's Compose XR UI.
+ * The native OpenXR spatial container, rendered with WebGPU (Dawn): horizontal planes, hand rays
+ * and the cubes placed with a pinch. It runs its own frame loop on a native thread, next to the
+ * activity's Compose XR UI.
  */
 object ContainerRenderer {
-    /** Rendering backend; values match Renderer::Backend in renderer.h. */
-    enum class Backend(val label: String) {
-        WEBGPU("WebGPU"),
-        VULKAN("Vulkan"),
-    }
-
     init {
         System.loadLibrary("spatialcontainer")
     }
@@ -49,30 +44,35 @@ object ContainerRenderer {
         nativeStop()
     }
 
-    /** Requests a switch between bounded and immersive modes. */
-    fun toggleBoundsMode() {
-        Log.i(LogTag, "Toggle button pressed")
-        nativeToggleBoundsMode()
-    }
+    /** Number of horizontal planes currently detected. */
+    fun horizontalPlaneCount(): Int = nativeGetHorizontalPlaneCount()
+
+    /** Number of vertical planes currently detected. */
+    fun verticalPlaneCount(): Int = nativeGetVerticalPlaneCount()
+
+    /** Number of cubes placed with a pinch. */
+    fun placedCount(): Int = nativeGetPlacedCount()
 
     /**
-     * Switches the rendering backend. This recreates the OpenXR session and the container, and
-     * blocks until the old one is torn down: call it off the main thread.
+     * Switches the container to immersive mode: no bounds, no system handle, no Compose panels.
+     * Leave it with the red button above the left palm (pinch it with the right hand).
      */
-    fun setBackend(backend: Backend) {
-        Log.i(LogTag, "Switching renderer to ${backend.label}")
-        nativeSetBackend(backend.ordinal)
+    fun requestImmersive() {
+        Log.i(LogTag, "Go immersive button pressed")
+        nativeRequestImmersive()
     }
 
-    fun backend(): Backend = Backend.entries[nativeGetBackend()]
-
-    /** Whether the runtime has confirmed immersive mode for the container. */
-    fun isImmersive(): Boolean = nativeIsImmersive()
+    /** Removes every placed cube. */
+    fun clearPlaced() {
+        Log.i(LogTag, "Clear button pressed")
+        nativeClearPlaced()
+    }
 
     private external fun nativeStart(activity: Activity)
     private external fun nativeStop()
-    private external fun nativeToggleBoundsMode()
-    private external fun nativeIsImmersive(): Boolean
-    private external fun nativeSetBackend(backend: Int)
-    private external fun nativeGetBackend(): Int
+    private external fun nativeGetHorizontalPlaneCount(): Int
+    private external fun nativeGetVerticalPlaneCount(): Int
+    private external fun nativeGetPlacedCount(): Int
+    private external fun nativeRequestImmersive()
+    private external fun nativeClearPlaced()
 }
