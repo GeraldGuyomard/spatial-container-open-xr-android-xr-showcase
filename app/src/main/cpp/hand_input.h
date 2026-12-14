@@ -19,8 +19,8 @@
 // Hand input for both hands, in the app's world space:
 // - the pointing ray, from the system aim pose (XR_EXT_hand_interaction's /input/aim/pose, through
 //   an action space XrApp creates), so it matches the system pointer;
-// - the pinch, from the distance between the thumb and index tips (XR_EXT_hand_tracking joints),
-//   with hysteresis so it doesn't flicker.
+// - the pinch, from the gap between the thumb and index fingertips (XR_EXT_hand_tracking joints
+//   and their radii), with hysteresis so it doesn't flicker.
 
 #include <openxr/openxr.h>
 
@@ -37,6 +37,7 @@ public:
     bool jointsValid = false;
     XrVector3f thumbTip{};
     XrVector3f indexTip{};
+    float pinchGap = 0.0f;  // Between the fingertip surfaces, in meters.
     bool palmValid = false;
     XrVector3f palmCenter{};
     XrVector3f palmNormal{};  // Unit, pointing out of the palm.
@@ -63,9 +64,10 @@ public:
     const HandState& hand(int index) const { return _hands[index]; }
 
 private:
-    // Pinch closes below this thumb-index tip distance and opens again above the release one.
-    static constexpr float kPinchClose = 0.015f;
-    static constexpr float kPinchRelease = 0.03f;
+    // Pinch closes below this gap between the thumb and index fingertip surfaces (the joints'
+    // distance minus their radii) and opens again above the release one.
+    static constexpr float kPinchClose = 0.008f;
+    static constexpr float kPinchRelease = 0.025f;
 
     std::array<HandState, 2> _hands{};
     std::array<XrHandTrackerPtr, 2> _trackers;

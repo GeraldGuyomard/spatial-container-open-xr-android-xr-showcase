@@ -110,6 +110,10 @@ void HandInput::update(XrSpace worldSpace, XrTime time, const std::array<XrSpace
             {
                 hand.thumbTip = thumb.pose.position;
                 hand.indexTip = indexTip.pose.position;
+                // The joints sit inside the fingertips: subtract their radii to get the gap
+                // between the skin surfaces.
+                hand.pinchGap =
+                        length(hand.thumbTip - hand.indexTip) - thumb.radius - indexTip.radius;
                 hand.jointsValid = true;
             }
             const XrHandJointLocationEXT& palm = joints[XR_HAND_JOINT_PALM_EXT];
@@ -124,9 +128,8 @@ void HandInput::update(XrSpace worldSpace, XrTime time, const std::array<XrSpace
 
         if (hand.jointsValid)
         {
-            const float distance = length(hand.thumbTip - hand.indexTip);
-            if (distance < kPinchClose) hand.pinching = true;
-            if (distance > kPinchRelease) hand.pinching = false;
+            if (hand.pinchGap < kPinchClose) hand.pinching = true;
+            if (hand.pinchGap > kPinchRelease) hand.pinching = false;
         }
         else
         {
