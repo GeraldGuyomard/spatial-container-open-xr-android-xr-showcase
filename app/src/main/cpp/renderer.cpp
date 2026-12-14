@@ -74,14 +74,14 @@ bool Renderer::initialize(XrInstance instance, XrSystemId systemId)
         LOGE("xrGetOpenGLESGraphicsRequirementsKHR failed");
         return false;
     }
-    if (!createEglContext() || !initializeDawn()) return false;
+    if (!_createEglContext() || !_initializeDawn()) return false;
     _binding.display = _eglDisplay.get();
     _binding.config = _eglConfig;
     _binding.context = _eglContext.get();
     return true;
 }
 
-bool Renderer::createEglContext()
+bool Renderer::_createEglContext()
 {
     const EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (display == EGL_NO_DISPLAY || eglInitialize(display, nullptr, nullptr) == EGL_FALSE)
@@ -125,7 +125,7 @@ bool Renderer::createEglContext()
     return true;
 }
 
-bool Renderer::initializeDawn()
+bool Renderer::_initializeDawn()
 {
     static constexpr auto kTimedWaitAny = wgpu::InstanceFeatureName::TimedWaitAny;
     wgpu::InstanceDescriptor instanceDescriptor{};
@@ -218,7 +218,7 @@ std::unique_ptr<RenderTarget> Renderer::createTarget()
     return std::make_unique<RenderTarget>(*this);
 }
 
-void Renderer::ensurePipelines(wgpu::TextureFormat format)
+void Renderer::_ensurePipelines(wgpu::TextureFormat format)
 {
     if (format == _surfaceFormat && _litPipeline != nullptr) return;
     _surfaceFormat = format;
@@ -332,8 +332,8 @@ bool RenderTarget::ensureSwapchains(XrSession session, uint32_t eyeWidth, uint32
     _renderer._vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);  // Attached by XrApp.
     _surfaceRef = GlobalRefPtr(env->NewGlobalRef(surface), GlobalRefDeleter{_renderer._vm});
 
-    if (!configureSurface(ANativeWindowPtr(ANativeWindow_fromSurface(env, _surfaceRef.get())),
-                          createInfo.width, createInfo.height))
+    if (!_configureSurface(ANativeWindowPtr(ANativeWindow_fromSurface(env, _surfaceRef.get())),
+                           createInfo.width, createInfo.height))
     {
         return false;
     }
@@ -347,15 +347,15 @@ bool RenderTarget::ensureSwapchains(XrSession session, uint32_t eyeWidth, uint32
 
 void RenderTarget::destroySwapchains()
 {
-    releaseSurface();
+    _releaseSurface();
     _swapchain.reset();
     _surfaceRef.reset();
     _eyeWidth = _eyeHeight = 0;
 }
 
-bool RenderTarget::configureSurface(ANativeWindowPtr window, uint32_t width, uint32_t height)
+bool RenderTarget::_configureSurface(ANativeWindowPtr window, uint32_t width, uint32_t height)
 {
-    releaseSurface();
+    _releaseSurface();
     if (window == nullptr)
     {
         LOGE("ANativeWindow_fromSurface failed");
@@ -371,7 +371,7 @@ bool RenderTarget::configureSurface(ANativeWindowPtr window, uint32_t width, uin
     if (_surface == nullptr)
     {
         LOGE("Failed to create the WebGPU surface");
-        releaseSurface();
+        _releaseSurface();
         return false;
     }
 
@@ -380,7 +380,7 @@ bool RenderTarget::configureSurface(ANativeWindowPtr window, uint32_t width, uin
     if (capabilities.formatCount == 0)
     {
         LOGE("Surface reports no formats");
-        releaseSurface();
+        _releaseSurface();
         return false;
     }
     const wgpu::TextureFormat format = capabilities.formats[0];
@@ -404,7 +404,7 @@ bool RenderTarget::configureSurface(ANativeWindowPtr window, uint32_t width, uin
     LOGI("Surface configured %ux%u, format %d, alpha mode %d", width, height,
          static_cast<int>(format), static_cast<int>(alphaMode));
 
-    _renderer.ensurePipelines(format);  // Shared by all targets.
+    _renderer._ensurePipelines(format);  // Shared by all targets.
 
     wgpu::TextureDescriptor depthDescriptor{};
     depthDescriptor.size = {width, height, 1};
@@ -414,7 +414,7 @@ bool RenderTarget::configureSurface(ANativeWindowPtr window, uint32_t width, uin
     return true;
 }
 
-void RenderTarget::releaseSurface()
+void RenderTarget::_releaseSurface()
 {
     if (_surface != nullptr)
     {

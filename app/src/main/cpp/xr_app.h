@@ -75,22 +75,22 @@ private:
                 XR_TYPE_SPATIAL_CONTAINER_LAYER_VOLUME_CLIPPING_EXT};
     };
 
-    bool createInstance();
-    bool initializeSystem();
-    bool createSession();
-    void createActions();
-    bool createWorldSpace();
-    bool createContainer();
-    void destroyContainer();
-    void handleContainerEvent(const XrEventDataBuffer& event);
-    void syncActions();
+    bool _createInstance();
+    bool _initializeSystem();
+    bool _createSession();
+    void _createActions();
+    bool _createWorldSpace();
+    bool _createContainer();
+    void _destroyContainer();
+    void _handleContainerEvent(const XrEventDataBuffer& event);
+    void _syncActions();
     // Hover hits, pinch placements and the panel's Clear request.
-    void updateInteraction(XrTime time);
-    void updateRenderingState();
-    SceneInput buildSceneInput(float timeSeconds) const;
+    void _updateInteraction(XrTime time);
+    void _updateRenderingState();
+    SceneInput _buildSceneInput(float timeSeconds) const;
     // Renders the container; returns true and fills `submission` if it has a layer this frame.
-    bool renderContainer(XrTime displayTime, ContainerSubmission* submission);
-    float seconds(XrTime time) const;
+    bool _renderContainer(XrTime displayTime, ContainerSubmission* submission);
+    float _seconds(XrTime time) const;
 
     // A cube placed with a pinch, in world space.
     class PlacedCube

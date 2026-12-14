@@ -53,8 +53,8 @@ bool load(XrInstance instance, const char* name, T* function)
 
 PlaneTracker::~PlaneTracker()
 {
-    cancelFuture(&_discoveryFuture);
-    cancelFuture(&_contextFuture);
+    _cancelFuture(&_discoveryFuture);
+    _cancelFuture(&_contextFuture);
     // _context is destroyed by its deleter.
 }
 
@@ -117,7 +117,7 @@ bool PlaneTracker::initialize(XrInstance instance, XrSystemId systemId, XrSessio
     return true;
 }
 
-bool PlaneTracker::pollFuture(XrFutureEXT future) const
+bool PlaneTracker::_pollFuture(XrFutureEXT future) const
 {
     XrFuturePollInfoEXT pollInfo{XR_TYPE_FUTURE_POLL_INFO_EXT};
     pollInfo.future = future;
@@ -126,7 +126,7 @@ bool PlaneTracker::pollFuture(XrFutureEXT future) const
            pollResult.state == XR_FUTURE_STATE_READY_EXT;
 }
 
-void PlaneTracker::cancelFuture(XrFutureEXT* future) const
+void PlaneTracker::_cancelFuture(XrFutureEXT* future) const
 {
     if (*future == XR_NULL_FUTURE_EXT || _xrCancelFutureEXT == nullptr) return;
     XrFutureCancelInfoEXT cancelInfo{XR_TYPE_FUTURE_CANCEL_INFO_EXT};
@@ -144,7 +144,7 @@ void PlaneTracker::update(XrSpace worldSpace, XrTime time)
 {
     if (_contextFuture != XR_NULL_FUTURE_EXT)
     {
-        if (!pollFuture(_contextFuture)) return;
+        if (!_pollFuture(_contextFuture)) return;
         XrCreateSpatialContextCompletionEXT completion{
                 XR_TYPE_CREATE_SPATIAL_CONTEXT_COMPLETION_EXT};
         const XrResult result =
@@ -164,17 +164,17 @@ void PlaneTracker::update(XrSpace worldSpace, XrTime time)
 
     if (_discoveryFuture != XR_NULL_FUTURE_EXT)
     {
-        if (pollFuture(_discoveryFuture)) completeDiscovery(worldSpace, time);
+        if (_pollFuture(_discoveryFuture)) _completeDiscovery(worldSpace, time);
         return;
     }
     if (_discoveryWanted || time - _lastDiscoveryTime > kRediscoverNs)
     {
         _lastDiscoveryTime = time;
-        startDiscovery();
+        _startDiscovery();
     }
 }
 
-void PlaneTracker::startDiscovery()
+void PlaneTracker::_startDiscovery()
 {
     _discoveryWanted = false;
     XrSpatialDiscoverySnapshotCreateInfoEXT createInfo{
@@ -190,7 +190,7 @@ void PlaneTracker::startDiscovery()
     }
 }
 
-void PlaneTracker::completeDiscovery(XrSpace worldSpace, XrTime time)
+void PlaneTracker::_completeDiscovery(XrSpace worldSpace, XrTime time)
 {
     XrCreateSpatialDiscoverySnapshotCompletionInfoEXT completionInfo{
             XR_TYPE_CREATE_SPATIAL_DISCOVERY_SNAPSHOT_COMPLETION_INFO_EXT};
@@ -209,10 +209,10 @@ void PlaneTracker::completeDiscovery(XrSpace worldSpace, XrTime time)
     }
     XrSpatialSnapshotPtr snapshot(completion.snapshot,
                                   XrSpatialSnapshotDeleter{_xrDestroySpatialSnapshotEXT});
-    readPlanes(snapshot.get());
+    _readPlanes(snapshot.get());
 }
 
-void PlaneTracker::readPlanes(XrSpatialSnapshotEXT snapshot)
+void PlaneTracker::_readPlanes(XrSpatialSnapshotEXT snapshot)
 {
     XrSpatialComponentDataQueryConditionEXT condition{
             XR_TYPE_SPATIAL_COMPONENT_DATA_QUERY_CONDITION_EXT};

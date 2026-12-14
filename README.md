@@ -128,7 +128,8 @@ These apply to the native code in `app/src/main/cpp`.
 **Naming.** camelCase everywhere:
 
 - functions and methods start lowercase: `initialize()`, `renderFrame()`, `buildScene()`;
-- private and protected members start with `_`: `_sessionState`, `_planeTracker`, `_xrPollFutureEXT`;
+- private and protected members, data and functions alike, start with `_`: `_sessionState`,
+  `_planeTracker`, `_xrPollFutureEXT`, `_pollFuture()`, `_createSession()`;
 - public members, parameters and locals have no prefix: `plane.center`, `eyeWidth`;
 - types start uppercase (`XrApp`, `PlaneHit`), constants with `k` (`kMaxDraws`), globals with `g`
   (`gApp`).

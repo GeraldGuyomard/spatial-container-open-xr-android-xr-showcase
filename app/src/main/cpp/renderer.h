@@ -64,10 +64,10 @@ public:
 private:
     friend class RenderTarget;
 
-    bool createEglContext();
-    bool initializeDawn();
+    bool _createEglContext();
+    bool _initializeDawn();
     // (Re)creates the pipelines when a surface reports another format.
-    void ensurePipelines(wgpu::TextureFormat format);
+    void _ensurePipelines(wgpu::TextureFormat format);
 
     JavaVM* _vm = nullptr;
     PFN_xrCreateSwapchainAndroidSurfaceKHR _xrCreateSwapchainAndroidSurfaceKHR = nullptr;
@@ -115,8 +115,8 @@ public:
                 std::array<XrCompositionLayerProjectionView, 2>& views);
 
 private:
-    bool configureSurface(ANativeWindowPtr window, uint32_t width, uint32_t height);
-    void releaseSurface();
+    bool _configureSurface(ANativeWindowPtr window, uint32_t width, uint32_t height);
+    void _releaseSurface();
 
     Renderer& _renderer;
     uint32_t _eyeWidth = 0;

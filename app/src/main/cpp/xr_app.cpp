@@ -85,7 +85,7 @@ XrApp::~XrApp()
 {
     // Ends rendering of the container if it is still open. Everything else is released by the
     // members' destructors, in the order documented in xr_app.h.
-    destroyContainer();
+    _destroyContainer();
 }
 
 bool XrApp::initialize()
@@ -95,9 +95,9 @@ bool XrApp::initialize()
     _env = AttachedJniEnvPtr(env, JniDetachDeleter{_vm});
 
     _renderer = std::make_unique<Renderer>(_vm);
-    if (!createInstance() || !initializeSystem() ||
-        !_renderer->initialize(_instance.get(), _systemId) || !createSession() ||
-        !createWorldSpace())
+    if (!_createInstance() || !_initializeSystem() ||
+        !_renderer->initialize(_instance.get(), _systemId) || !_createSession() ||
+        !_createWorldSpace())
     {
         return false;
     }
@@ -128,10 +128,10 @@ bool XrApp::initialize()
     }
 
     _target = _renderer->createTarget();
-    return createContainer();
+    return _createContainer();
 }
 
-bool XrApp::createInstance()
+bool XrApp::_createInstance()
 {
     PFN_xrInitializeLoaderKHR initializeLoader = nullptr;
     if (!loadFunction(XR_NULL_HANDLE, "xrInitializeLoaderKHR", &initializeLoader)) return false;
@@ -219,7 +219,7 @@ bool XrApp::createInstance()
                         &_xrLocateSpatialContainerViewsEXT);
 }
 
-bool XrApp::initializeSystem()
+bool XrApp::_initializeSystem()
 {
     XrSystemGetInfo systemInfo{XR_TYPE_SYSTEM_GET_INFO};
     systemInfo.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
@@ -285,7 +285,7 @@ bool XrApp::initializeSystem()
     return true;
 }
 
-bool XrApp::createSession()
+bool XrApp::_createSession()
 {
     XrSessionCreateInfoSpatialContainersEXT containersInfo{
             XR_TYPE_SESSION_CREATE_INFO_SPATIAL_CONTAINERS_EXT};
@@ -297,11 +297,11 @@ bool XrApp::createSession()
     XR_CHECK(xrCreateSession(_instance.get(), &createInfo, &session));
     _session = XrSessionPtr(session);
 
-    createActions();
+    _createActions();
     return true;
 }
 
-void XrApp::createActions()
+void XrApp::_createActions()
 {
     XrActionSetCreateInfo actionSetInfo{XR_TYPE_ACTION_SET_CREATE_INFO};
     copyName(actionSetInfo.actionSetName, "pointing");
@@ -367,7 +367,7 @@ void XrApp::createActions()
     xrAttachSessionActionSets(_session.get(), &attachInfo);
 }
 
-bool XrApp::createWorldSpace()
+bool XrApp::_createWorldSpace()
 {
     // LOCAL: fixed in the room and gravity-aligned (+Y up), unlike the container's space.
     XrReferenceSpaceCreateInfo createInfo{XR_TYPE_REFERENCE_SPACE_CREATE_INFO};
@@ -379,7 +379,7 @@ bool XrApp::createWorldSpace()
     return true;
 }
 
-bool XrApp::createContainer()
+bool XrApp::_createContainer()
 {
     XrSpatialContainerCreateInfoEXT createInfo{XR_TYPE_SPATIAL_CONTAINER_CREATE_INFO_EXT};
     createInfo.graphicsPresentation = XR_SPATIAL_CONTAINER_GRAPHICS_PRESENTATION_SELF_RENDERING_EXT;
@@ -417,7 +417,7 @@ bool XrApp::createContainer()
     return true;
 }
 
-void XrApp::destroyContainer()
+void XrApp::_destroyContainer()
 {
     _target.reset();  // Its swapchain first.
     if (_rendering)
@@ -477,14 +477,14 @@ void XrApp::pollEvents(bool* exitRequested)
                 }
                 break;
             default:
-                handleContainerEvent(event);
+                _handleContainerEvent(event);
                 break;
         }
         event = {XR_TYPE_EVENT_DATA_BUFFER};
     }
 }
 
-void XrApp::handleContainerEvent(const XrEventDataBuffer& event)
+void XrApp::_handleContainerEvent(const XrEventDataBuffer& event)
 {
     switch (event.type)
     {
@@ -549,7 +549,7 @@ void XrApp::handleContainerEvent(const XrEventDataBuffer& event)
     }
 }
 
-void XrApp::syncActions()
+void XrApp::_syncActions()
 {
     if (_actionSet == nullptr) return;
     const XrActiveActionSet activeSet{_actionSet.get(), XR_NULL_PATH};
@@ -559,12 +559,12 @@ void XrApp::syncActions()
     xrSyncActions(_session.get(), &syncInfo);
 }
 
-float XrApp::seconds(XrTime time) const
+float XrApp::_seconds(XrTime time) const
 {
     return static_cast<float>(static_cast<double>(time - _startTime) * 1e-9);
 }
 
-void XrApp::updateInteraction(XrTime time)
+void XrApp::_updateInteraction(XrTime time)
 {
     if (_clearRequested.exchange(false))
     {
@@ -602,7 +602,7 @@ void XrApp::updateInteraction(XrTime time)
     _placedCount = static_cast<int>(_placed.size());
 }
 
-void XrApp::updateRenderingState()
+void XrApp::_updateRenderingState()
 {
     if (_container == nullptr) return;
     if (_visible && !_rendering)
@@ -626,7 +626,7 @@ void XrApp::updateRenderingState()
     }
     if (_closed)
     {
-        destroyContainer();
+        _destroyContainer();
         LOGI("Container closed, finishing the activity");
         jclass cls = _env->GetObjectClass(_activity);
         _env->CallVoidMethod(_activity, _env->GetMethodID(cls, "finish", "()V"));
@@ -634,7 +634,7 @@ void XrApp::updateRenderingState()
     }
 }
 
-SceneInput XrApp::buildSceneInput(float timeSeconds) const
+SceneInput XrApp::_buildSceneInput(float timeSeconds) const
 {
     SceneInput input;
     input.timeSeconds = timeSeconds;
@@ -664,11 +664,11 @@ SceneInput XrApp::buildSceneInput(float timeSeconds) const
         }
     }
     for (const PlacedCube& cube : _placed)
-        input.cubes.push_back({cube.base, seconds(cube.placedAt)});
+        input.cubes.push_back({cube.base, _seconds(cube.placedAt)});
     return input;
 }
 
-bool XrApp::renderContainer(XrTime displayTime, ContainerSubmission* out)
+bool XrApp::_renderContainer(XrTime displayTime, ContainerSubmission* out)
 {
     XrSpatialContainerViewLocateInfoEXT viewLocateInfo{
             XR_TYPE_SPATIAL_CONTAINER_VIEW_LOCATE_INFO_EXT};
@@ -725,7 +725,7 @@ bool XrApp::renderContainer(XrTime displayTime, ContainerSubmission* out)
     }
     if (!_target->ensureSwapchains(_session.get(), eyeWidth, eyeHeight)) return false;
 
-    SceneInput input = buildSceneInput(seconds(displayTime));
+    SceneInput input = _buildSceneInput(_seconds(displayTime));
     input.worldToContainer = Mat4::fromPose(worldLocation.pose);
     SceneDraws draws;
     buildScene(input, &draws);
@@ -756,9 +756,9 @@ void XrApp::renderFrame()
     const XrTime time = frameState.predictedDisplayTime;
     if (_startTime == 0) _startTime = time;
 
-    syncActions();
-    updateInteraction(time);
-    updateRenderingState();
+    _syncActions();
+    _updateInteraction(time);
+    _updateRenderingState();
 
     XrFrameBeginInfo beginInfo{XR_TYPE_FRAME_BEGIN_INFO};
     if (XR_FAILED(xrBeginFrame(_session.get(), &beginInfo))) return;
@@ -768,7 +768,7 @@ void XrApp::renderFrame()
     uint32_t containerLayerCount = 0;
     if (_rendering)
     {
-        const bool hasLayer = renderContainer(time, &submission);
+        const bool hasLayer = _renderContainer(time, &submission);
         // No clipping: planes, rays and cubes are drawn around the user, beyond the box.
         submission.clipping.volumeClipping = XR_SPATIAL_CONTAINER_VOLUME_CLIPPING_NONE_EXT;
         containerLayer.next = &submission.clipping;

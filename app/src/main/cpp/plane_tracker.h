@@ -82,11 +82,11 @@ public:
     bool raycast(const XrVector3f& origin, const XrVector3f& direction, PlaneHit* hit) const;
 
 private:
-    bool pollFuture(XrFutureEXT future) const;
-    void cancelFuture(XrFutureEXT* future) const;
-    void startDiscovery();
-    void completeDiscovery(XrSpace worldSpace, XrTime time);
-    void readPlanes(XrSpatialSnapshotEXT snapshot);
+    bool _pollFuture(XrFutureEXT future) const;
+    void _cancelFuture(XrFutureEXT* future) const;
+    void _startDiscovery();
+    void _completeDiscovery(XrSpace worldSpace, XrTime time);
+    void _readPlanes(XrSpatialSnapshotEXT snapshot);
 
     XrInstance _instance = XR_NULL_HANDLE;
     XrSession _session = XR_NULL_HANDLE;
