@@ -38,7 +38,8 @@ inline constexpr std::array<const char*, 3> kPlaneTrackingExtensions{
 };
 
 // A horizontal rectangle in world space.
-class Plane {
+class Plane
+{
 public:
     XrVector3f center{};
     XrVector3f normal{};  // Unit, pointing up.
@@ -49,14 +50,16 @@ public:
     float halfV = 0.0f;
 };
 
-class PlaneHit {
+class PlaneHit
+{
 public:
     XrVector3f point{};
     XrVector3f normal{};
     float distance = 0.0f;  // Along the ray, in meters.
 };
 
-class PlaneTracker {
+class PlaneTracker
+{
 public:
     PlaneTracker() = default;
     ~PlaneTracker();
@@ -101,7 +104,8 @@ private:
     PFN_xrCreateSpatialContextAsyncEXT xrCreateSpatialContextAsyncEXT_ = nullptr;
     PFN_xrCreateSpatialContextCompleteEXT xrCreateSpatialContextCompleteEXT_ = nullptr;
     PFN_xrDestroySpatialContextEXT xrDestroySpatialContextEXT_ = nullptr;
-    PFN_xrCreateSpatialDiscoverySnapshotAsyncEXT xrCreateSpatialDiscoverySnapshotAsyncEXT_ = nullptr;
+    PFN_xrCreateSpatialDiscoverySnapshotAsyncEXT xrCreateSpatialDiscoverySnapshotAsyncEXT_ =
+            nullptr;
     PFN_xrCreateSpatialDiscoverySnapshotCompleteEXT xrCreateSpatialDiscoverySnapshotCompleteEXT_ =
             nullptr;
     PFN_xrQuerySpatialComponentDataEXT xrQuerySpatialComponentDataEXT_ = nullptr;

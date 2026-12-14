@@ -37,69 +37,82 @@ static_assert(XR_PTR_SIZE == 8, "OpenXR handles must be pointers");
 
 // --- OpenXR -------------------------------------------------------------------------------------
 
-class XrInstanceDeleter {
+class XrInstanceDeleter
+{
 public:
     void operator()(XrInstance instance) const { xrDestroyInstance(instance); }
 };
 using XrInstancePtr = std::unique_ptr<XrInstance_T, XrInstanceDeleter>;
 
-class XrSessionDeleter {
+class XrSessionDeleter
+{
 public:
     void operator()(XrSession session) const { xrDestroySession(session); }
 };
 using XrSessionPtr = std::unique_ptr<XrSession_T, XrSessionDeleter>;
 
 // Also destroys the actions created in the set.
-class XrActionSetDeleter {
+class XrActionSetDeleter
+{
 public:
     void operator()(XrActionSet actionSet) const { xrDestroyActionSet(actionSet); }
 };
 using XrActionSetPtr = std::unique_ptr<XrActionSet_T, XrActionSetDeleter>;
 
-class XrSpaceDeleter {
+class XrSpaceDeleter
+{
 public:
     void operator()(XrSpace space) const { xrDestroySpace(space); }
 };
 using XrSpacePtr = std::unique_ptr<XrSpace_T, XrSpaceDeleter>;
 
-class XrSwapchainDeleter {
+class XrSwapchainDeleter
+{
 public:
     void operator()(XrSwapchain swapchain) const { xrDestroySwapchain(swapchain); }
 };
 using XrSwapchainPtr = std::unique_ptr<XrSwapchain_T, XrSwapchainDeleter>;
 
 // Extension functions, loaded at runtime: the deleter carries the pointer.
-class XrSpatialContainerDeleter {
+class XrSpatialContainerDeleter
+{
 public:
     PFN_xrDestroySpatialContainerEXT destroy = nullptr;
-    void operator()(XrSpatialContainerEXT container) const {
+    void operator()(XrSpatialContainerEXT container) const
+    {
         if (destroy != nullptr) destroy(container);
     }
 };
 using XrSpatialContainerPtr = std::unique_ptr<XrSpatialContainerEXT_T, XrSpatialContainerDeleter>;
 
-class XrSpatialContextDeleter {
+class XrSpatialContextDeleter
+{
 public:
     PFN_xrDestroySpatialContextEXT destroy = nullptr;
-    void operator()(XrSpatialContextEXT context) const {
+    void operator()(XrSpatialContextEXT context) const
+    {
         if (destroy != nullptr) destroy(context);
     }
 };
 using XrSpatialContextPtr = std::unique_ptr<XrSpatialContextEXT_T, XrSpatialContextDeleter>;
 
-class XrSpatialSnapshotDeleter {
+class XrSpatialSnapshotDeleter
+{
 public:
     PFN_xrDestroySpatialSnapshotEXT destroy = nullptr;
-    void operator()(XrSpatialSnapshotEXT snapshot) const {
+    void operator()(XrSpatialSnapshotEXT snapshot) const
+    {
         if (destroy != nullptr) destroy(snapshot);
     }
 };
 using XrSpatialSnapshotPtr = std::unique_ptr<XrSpatialSnapshotEXT_T, XrSpatialSnapshotDeleter>;
 
-class XrHandTrackerDeleter {
+class XrHandTrackerDeleter
+{
 public:
     PFN_xrDestroyHandTrackerEXT destroy = nullptr;
-    void operator()(XrHandTrackerEXT tracker) const {
+    void operator()(XrHandTrackerEXT tracker) const
+    {
         if (destroy != nullptr) destroy(tracker);
     }
 };
@@ -109,44 +122,53 @@ using XrHandTrackerPtr = std::unique_ptr<XrHandTrackerEXT_T, XrHandTrackerDelete
 // EGL handles are void pointers. Contexts and surfaces need their display to be destroyed, so
 // declare an EglDisplayPtr before them: it is then destroyed after them.
 
-class EglDisplayDeleter {
+class EglDisplayDeleter
+{
 public:
-    void operator()(EGLDisplay display) const {
+    void operator()(EGLDisplay display) const
+    {
         eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         eglTerminate(display);
     }
 };
 using EglDisplayPtr = std::unique_ptr<void, EglDisplayDeleter>;
 
-class EglContextDeleter {
+class EglContextDeleter
+{
 public:
     EGLDisplay display = EGL_NO_DISPLAY;
     void operator()(EGLContext context) const { eglDestroyContext(display, context); }
 };
 using EglContextPtr = std::unique_ptr<void, EglContextDeleter>;
 
-class EglSurfaceDeleter {
+class EglSurfaceDeleter
+{
 public:
     EGLDisplay display = EGL_NO_DISPLAY;
     void operator()(EGLSurface surface) const { eglDestroySurface(display, surface); }
 };
 using EglSurfacePtr = std::unique_ptr<void, EglSurfaceDeleter>;
 
-// --- Android and JNI ------------------------------------------------------------------------------
+// --- Android and JNI
+// ------------------------------------------------------------------------------
 
-class ANativeWindowDeleter {
+class ANativeWindowDeleter
+{
 public:
     void operator()(ANativeWindow* window) const { ANativeWindow_release(window); }
 };
 using ANativeWindowPtr = std::unique_ptr<ANativeWindow, ANativeWindowDeleter>;
 
 // Deletes a JNI global reference. It must be destroyed on a thread attached to the JVM.
-class GlobalRefDeleter {
+class GlobalRefDeleter
+{
 public:
     JavaVM* vm = nullptr;
-    void operator()(jobject ref) const {
+    void operator()(jobject ref) const
+    {
         JNIEnv* env = nullptr;
-        if (vm != nullptr && vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK) {
+        if (vm != nullptr && vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK)
+        {
             env->DeleteGlobalRef(ref);
         }
     }
@@ -155,7 +177,8 @@ using GlobalRefPtr = std::unique_ptr<_jobject, GlobalRefDeleter>;
 
 // The JNIEnv of a native thread attached with AttachCurrentThread; destroying it detaches the
 // thread. It must be destroyed on that same thread.
-class JniDetachDeleter {
+class JniDetachDeleter
+{
 public:
     JavaVM* vm = nullptr;
     void operator()(JNIEnv*) const { vm->DetachCurrentThread(); }

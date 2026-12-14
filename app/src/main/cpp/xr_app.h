@@ -40,7 +40,8 @@
 // container's own space follows the container, which the user can move with its system handle, so
 // each frame the world is located in the container's space and drawn through that transform: the
 // content stays put in the room whatever happens to the container.
-class XrApp {
+class XrApp
+{
 public:
     XrApp(JavaVM* vm, jobject activity) : vm_(vm), activity_(activity) {}
     ~XrApp();
@@ -60,7 +61,8 @@ public:
 
 private:
     // What the container submits in xrEndFrame; must stay alive until that call.
-    class ContainerSubmission {
+    class ContainerSubmission
+    {
     public:
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         XrSpatialContainerCompositionLayerViewConfigurationEXT viewConfig{
@@ -91,7 +93,8 @@ private:
     float Seconds(XrTime time) const;
 
     // A cube placed with a pinch, in world space.
-    class PlacedCube {
+    class PlacedCube
+    {
     public:
         XrVector3f base{};
         XrTime placedAt = 0;

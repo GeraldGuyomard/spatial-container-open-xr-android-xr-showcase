@@ -28,6 +28,7 @@
 #ifndef SHADER_TYPES_H
 #define SHADER_TYPES_H
 
+// clang-format off: the macros below expand to WGSL as well as C++.
 #ifdef WGSL
 
 #define SHADER_STRUCT(name) struct name {
@@ -64,6 +65,7 @@ SHADER_STRUCT(Uniforms)
     SHADER_FIELD(mat4x4f, model)
     SHADER_FIELD(vec4f, tint)  // rgb multiplies the colour, w selects the palette.
 SHADER_STRUCT_END
+// clang-format on
 
 #ifndef WGSL
 // The offsets WGSL gives these fields; the build fails if the C++ layout drifts from them.

@@ -109,6 +109,43 @@ both backends:
 The table is kept as a record; the Vulkan backend has since been removed. If you're on older firmware and see the overdraw, update the
 device, or place Compose XR panels beside the container rather than in front of it.
 
+## Coding conventions
+
+These apply to the native code in `app/src/main/cpp`.
+
+**Formatting.** `.clang-format` at the repository root holds the style. Apply it with the
+`clang-format` that ships with the Android NDK:
+
+```bash
+"$ANDROID_HOME/ndk/<version>/toolchains/llvm/prebuilt/<host>/bin/clang-format" -i app/src/main/cpp/*.h app/src/main/cpp/*.cpp
+```
+
+- **Braces are aligned (Allman style).** An opening brace goes on its own line, in the same column
+  as its closing brace: functions, classes, control statements, lambdas and namespaces. A body
+  that fits on one line keeps both braces on that line, for short accessors in a class.
+- 4-space indents, 100-column lines.
+
+**Conditions.** Only a `bool` is tested directly (`if (visible_)`, `if (!canSubmit)`). Everything
+else is compared explicitly:
+
+- pointers and smart pointers with `nullptr`: `if (container_ == nullptr)`, not `if (!container_)`;
+- OpenXR handles with `XR_NULL_HANDLE`, and `XrBool32` with `XR_TRUE` or `XR_FALSE`;
+- `EGLBoolean` results with `EGL_FALSE`;
+- integers and bit masks with a number: `(flags & bit) != 0`.
+
+**C++, not C.**
+
+- Use `std::array` instead of C arrays, `std::span` and `std::string_view` for views, and plain
+  assignment instead of `memcpy` or `strcpy`. C-style code stays only at the boundary with a C API
+  (OpenXR, EGL, JNI) or a raw byte buffer, converted there (`.data()`, `CopyName`).
+- Prefer the `class` keyword over `struct`, plain data included: `class Plane { public: ... };`.
+  `struct` stays only where another language needs it (the WGSL side of `shader_types.h`).
+- Never leave a member uninitialized: give every member a default initializer (`{}`, `= 0`,
+  `= nullptr`, `= Mat4::Identity()`, ...).
+- Owned C handles go in the `<Object>Ptr` aliases of `handle_ptr.h`, never a bare
+  `std::unique_ptr`.
+- Structs shared with WGSL shaders are declared once, in `shader_types.h`.
+
 ## License
 
 Apache 2.0. See [LICENSE](LICENSE).

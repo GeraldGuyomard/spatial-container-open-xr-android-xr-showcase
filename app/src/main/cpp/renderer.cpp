@@ -30,12 +30,15 @@
 #include "log.h"
 #include "scene_wgsl.h"  // Generated from shaders/scene.wgsl (CMakeLists.txt).
 
-namespace {
+namespace
+{
 
 template <typename T>
-bool LoadXrFunction(XrInstance instance, const char* name, T* function) {
+bool LoadXrFunction(XrInstance instance, const char* name, T* function)
+{
     if (XR_FAILED(xrGetInstanceProcAddr(instance, name,
-                                        reinterpret_cast<PFN_xrVoidFunction*>(function)))) {
+                                        reinterpret_cast<PFN_xrVoidFunction*>(function))))
+    {
         LOGE("Missing OpenXR function %s", name);
         return false;
     }
@@ -43,7 +46,8 @@ bool LoadXrFunction(XrInstance instance, const char* name, T* function) {
 }
 
 wgpu::Buffer CreateBuffer(const wgpu::Device& device, wgpu::BufferUsage usage, const void* data,
-                          uint64_t size) {
+                          uint64_t size)
+{
     wgpu::BufferDescriptor descriptor{};
     descriptor.usage = usage | wgpu::BufferUsage::CopyDst;
     descriptor.size = (size + 3) & ~3ull;
@@ -54,16 +58,19 @@ wgpu::Buffer CreateBuffer(const wgpu::Device& device, wgpu::BufferUsage usage, c
 
 }  // namespace
 
-bool Renderer::Initialize(XrInstance instance, XrSystemId systemId) {
+bool Renderer::Initialize(XrInstance instance, XrSystemId systemId)
+{
     PFN_xrGetOpenGLESGraphicsRequirementsKHR getRequirements = nullptr;
     if (!LoadXrFunction(instance, "xrGetOpenGLESGraphicsRequirementsKHR", &getRequirements) ||
         !LoadXrFunction(instance, "xrCreateSwapchainAndroidSurfaceKHR",
-                        &xrCreateSwapchainAndroidSurfaceKHR_)) {
+                        &xrCreateSwapchainAndroidSurfaceKHR_))
+    {
         return false;
     }
     // Required before xrCreateSession, even though GL never renders.
     XrGraphicsRequirementsOpenGLESKHR requirements{XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR};
-    if (XR_FAILED(getRequirements(instance, systemId, &requirements))) {
+    if (XR_FAILED(getRequirements(instance, systemId, &requirements)))
+    {
         LOGE("xrGetOpenGLESGraphicsRequirementsKHR failed");
         return false;
     }
@@ -74,18 +81,30 @@ bool Renderer::Initialize(XrInstance instance, XrSystemId systemId) {
     return true;
 }
 
-bool Renderer::CreateEglContext() {
+bool Renderer::CreateEglContext()
+{
     const EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr)) return false;
+    if (display == EGL_NO_DISPLAY || eglInitialize(display, nullptr, nullptr) == EGL_FALSE)
+        return false;
     eglDisplay_ = EglDisplayPtr(display);
 
-    const std::array<EGLint, 13> configAttribs{EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
-                                               EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
-                                               EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
-                                               EGL_ALPHA_SIZE, 8, EGL_NONE};
+    const std::array<EGLint, 13> configAttribs{EGL_RENDERABLE_TYPE,
+                                               EGL_OPENGL_ES3_BIT,
+                                               EGL_SURFACE_TYPE,
+                                               EGL_PBUFFER_BIT,
+                                               EGL_RED_SIZE,
+                                               8,
+                                               EGL_GREEN_SIZE,
+                                               8,
+                                               EGL_BLUE_SIZE,
+                                               8,
+                                               EGL_ALPHA_SIZE,
+                                               8,
+                                               EGL_NONE};
     EGLint numConfigs = 0;
-    if (!eglChooseConfig(display, configAttribs.data(), &eglConfig_, 1, &numConfigs) ||
-        numConfigs == 0) {
+    if (eglChooseConfig(display, configAttribs.data(), &eglConfig_, 1, &numConfigs) == EGL_FALSE ||
+        numConfigs == 0)
+    {
         LOGE("eglChooseConfig failed");
         return false;
     }
@@ -96,21 +115,25 @@ bool Renderer::CreateEglContext() {
     const std::array<EGLint, 5> surfaceAttribs{EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
     eglSurface_ = EglSurfacePtr(eglCreatePbufferSurface(display, eglConfig_, surfaceAttribs.data()),
                                 EglSurfaceDeleter{display});
-    if (!eglContext_ || !eglSurface_ ||
-        !eglMakeCurrent(display, eglSurface_.get(), eglSurface_.get(), eglContext_.get())) {
+    if (eglContext_ == nullptr || eglSurface_ == nullptr ||
+        eglMakeCurrent(display, eglSurface_.get(), eglSurface_.get(), eglContext_.get()) ==
+                EGL_FALSE)
+    {
         LOGE("Failed to create the EGL context for the session binding");
         return false;
     }
     return true;
 }
 
-bool Renderer::InitializeDawn() {
+bool Renderer::InitializeDawn()
+{
     static constexpr auto kTimedWaitAny = wgpu::InstanceFeatureName::TimedWaitAny;
     wgpu::InstanceDescriptor instanceDescriptor{};
     instanceDescriptor.requiredFeatureCount = 1;
     instanceDescriptor.requiredFeatures = &kTimedWaitAny;
     instance_ = wgpu::CreateInstance(&instanceDescriptor);
-    if (instance_ == nullptr) {
+    if (instance_ == nullptr)
+    {
         LOGE("wgpu::CreateInstance failed");
         return false;
     }
@@ -118,16 +141,18 @@ bool Renderer::InitializeDawn() {
     wgpu::RequestAdapterOptions adapterOptions{};
     adapterOptions.backendType = wgpu::BackendType::Vulkan;
     instance_.WaitAny(
-            instance_.RequestAdapter(
-                    &adapterOptions, wgpu::CallbackMode::WaitAnyOnly,
-                    [this](wgpu::RequestAdapterStatus status, wgpu::Adapter adapter,
-                           wgpu::StringView message) {
-                        if (status != wgpu::RequestAdapterStatus::Success) {
-                            LOGE("RequestAdapter failed: %s", std::string(message).c_str());
-                            return;
-                        }
-                        adapter_ = std::move(adapter);
-                    }),
+            instance_.RequestAdapter(&adapterOptions, wgpu::CallbackMode::WaitAnyOnly,
+                                     [this](wgpu::RequestAdapterStatus status,
+                                            wgpu::Adapter adapter, wgpu::StringView message)
+                                     {
+                                         if (status != wgpu::RequestAdapterStatus::Success)
+                                         {
+                                             LOGE("RequestAdapter failed: %s",
+                                                  std::string(message).c_str());
+                                             return;
+                                         }
+                                         adapter_ = std::move(adapter);
+                                     }),
             UINT64_MAX);
     if (adapter_ == nullptr) return false;
 
@@ -138,28 +163,31 @@ bool Renderer::InitializeDawn() {
     wgpu::DeviceDescriptor deviceDescriptor{};
     deviceDescriptor.SetDeviceLostCallback(
             wgpu::CallbackMode::AllowSpontaneous,
-            [](const wgpu::Device&, wgpu::DeviceLostReason reason, wgpu::StringView message) {
+            [](const wgpu::Device&, wgpu::DeviceLostReason reason, wgpu::StringView message)
+            {
                 // Destroyed is the normal teardown when the session ends.
                 if (reason == wgpu::DeviceLostReason::Destroyed) return;
                 LOGE("WebGPU device lost (%d): %s", static_cast<int>(reason),
                      std::string(message).c_str());
             });
     deviceDescriptor.SetUncapturedErrorCallback(
-            [](const wgpu::Device&, wgpu::ErrorType type, wgpu::StringView message) {
+            [](const wgpu::Device&, wgpu::ErrorType type, wgpu::StringView message)
+            {
                 LOGE("WebGPU error (%d): %s", static_cast<int>(type), std::string(message).c_str());
             });
-    instance_.WaitAny(
-            adapter_.RequestDevice(
-                    &deviceDescriptor, wgpu::CallbackMode::WaitAnyOnly,
-                    [this](wgpu::RequestDeviceStatus status, wgpu::Device device,
-                           wgpu::StringView message) {
-                        if (status != wgpu::RequestDeviceStatus::Success) {
-                            LOGE("RequestDevice failed: %s", std::string(message).c_str());
-                            return;
-                        }
-                        device_ = std::move(device);
-                    }),
-            UINT64_MAX);
+    instance_.WaitAny(adapter_.RequestDevice(&deviceDescriptor, wgpu::CallbackMode::WaitAnyOnly,
+                                             [this](wgpu::RequestDeviceStatus status,
+                                                    wgpu::Device device, wgpu::StringView message)
+                                             {
+                                                 if (status != wgpu::RequestDeviceStatus::Success)
+                                                 {
+                                                     LOGE("RequestDevice failed: %s",
+                                                          std::string(message).c_str());
+                                                     return;
+                                                 }
+                                                 device_ = std::move(device);
+                                             }),
+                      UINT64_MAX);
     if (device_ == nullptr) return false;
     queue_ = device_.GetQueue();
 
@@ -185,11 +213,13 @@ bool Renderer::InitializeDawn() {
     return true;
 }
 
-std::unique_ptr<RenderTarget> Renderer::CreateTarget() {
+std::unique_ptr<RenderTarget> Renderer::CreateTarget()
+{
     return std::make_unique<RenderTarget>(*this);
 }
 
-void Renderer::EnsurePipelines(wgpu::TextureFormat format) {
+void Renderer::EnsurePipelines(wgpu::TextureFormat format)
+{
     if (format == surfaceFormat_ && litPipeline_ != nullptr) return;
     surfaceFormat_ = format;
 
@@ -208,7 +238,8 @@ void Renderer::EnsurePipelines(wgpu::TextureFormat format) {
     constexpr std::array<uint64_t, 3> kOffsets{offsetof(Vertex, position), offsetof(Vertex, normal),
                                                offsetof(Vertex, color)};
     std::array<wgpu::VertexAttribute, 3> attributes{};
-    for (uint32_t i = 0; i < attributes.size(); ++i) {
+    for (uint32_t i = 0; i < attributes.size(); ++i)
+    {
         attributes[i].format = wgpu::VertexFormat::Float32x3;
         attributes[i].offset = kOffsets[i];
         attributes[i].shaderLocation = i;
@@ -226,7 +257,8 @@ void Renderer::EnsurePipelines(wgpu::TextureFormat format) {
     depthStencil.depthWriteEnabled = wgpu::OptionalBool::True;
     depthStencil.depthCompare = wgpu::CompareFunction::Less;
 
-    auto create = [&](const char* fragmentEntry, wgpu::PrimitiveTopology topology) {
+    auto create = [&](const char* fragmentEntry, wgpu::PrimitiveTopology topology)
+    {
         wgpu::FragmentState fragment{};
         fragment.module = shader;
         fragment.entryPoint = fragmentEntry;
@@ -251,7 +283,8 @@ void Renderer::EnsurePipelines(wgpu::TextureFormat format) {
     linePipeline_ = create("fs_unlit", wgpu::PrimitiveTopology::LineList);
 }
 
-RenderTarget::RenderTarget(Renderer& renderer) : r_(renderer) {
+RenderTarget::RenderTarget(Renderer& renderer) : r_(renderer)
+{
     // One uniform buffer and line buffer per target: each container is drawn with its own
     // transforms and lines.
     uniformBuffer_ =
@@ -269,8 +302,10 @@ RenderTarget::RenderTarget(Renderer& renderer) : r_(renderer) {
     bindGroup_ = r_.device_.CreateBindGroup(&bindGroupDescriptor);
 }
 
-bool RenderTarget::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight) {
-    if (swapchain_ && eyeWidth == eyeWidth_ && eyeHeight == eyeHeight_) {
+bool RenderTarget::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight)
+{
+    if (swapchain_ && eyeWidth == eyeWidth_ && eyeHeight == eyeHeight_)
+    {
         return true;
     }
     DestroySwapchains();
@@ -287,7 +322,8 @@ bool RenderTarget::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32
     jobject surface = nullptr;
     const XrResult result =
             r_.xrCreateSwapchainAndroidSurfaceKHR_(session, &createInfo, &swapchain, &surface);
-    if (XR_FAILED(result)) {
+    if (XR_FAILED(result))
+    {
         LOGE("xrCreateSwapchainAndroidSurfaceKHR failed: %d", result);
         return false;
     }
@@ -297,7 +333,8 @@ bool RenderTarget::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32
     surfaceRef_ = GlobalRefPtr(env->NewGlobalRef(surface), GlobalRefDeleter{r_.vm_});
 
     if (!ConfigureSurface(ANativeWindowPtr(ANativeWindow_fromSurface(env, surfaceRef_.get())),
-                          createInfo.width, createInfo.height)) {
+                          createInfo.width, createInfo.height))
+    {
         return false;
     }
 
@@ -308,16 +345,19 @@ bool RenderTarget::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32
     return true;
 }
 
-void RenderTarget::DestroySwapchains() {
+void RenderTarget::DestroySwapchains()
+{
     ReleaseSurface();
     swapchain_.reset();
     surfaceRef_.reset();
     eyeWidth_ = eyeHeight_ = 0;
 }
 
-bool RenderTarget::ConfigureSurface(ANativeWindowPtr window, uint32_t width, uint32_t height) {
+bool RenderTarget::ConfigureSurface(ANativeWindowPtr window, uint32_t width, uint32_t height)
+{
     ReleaseSurface();
-    if (!window) {
+    if (window == nullptr)
+    {
         LOGE("ANativeWindow_fromSurface failed");
         return false;
     }
@@ -328,7 +368,8 @@ bool RenderTarget::ConfigureSurface(ANativeWindowPtr window, uint32_t width, uin
     wgpu::SurfaceDescriptor surfaceDescriptor{};
     surfaceDescriptor.nextInChain = &source;
     surface_ = r_.instance_.CreateSurface(&surfaceDescriptor);
-    if (surface_ == nullptr) {
+    if (surface_ == nullptr)
+    {
         LOGE("Failed to create the WebGPU surface");
         ReleaseSurface();
         return false;
@@ -336,15 +377,18 @@ bool RenderTarget::ConfigureSurface(ANativeWindowPtr window, uint32_t width, uin
 
     wgpu::SurfaceCapabilities capabilities;
     surface_.GetCapabilities(r_.adapter_, &capabilities);
-    if (capabilities.formatCount == 0) {
+    if (capabilities.formatCount == 0)
+    {
         LOGE("Surface reports no formats");
         ReleaseSurface();
         return false;
     }
     const wgpu::TextureFormat format = capabilities.formats[0];
     wgpu::CompositeAlphaMode alphaMode = capabilities.alphaModes[0];
-    for (size_t i = 0; i < capabilities.alphaModeCount; ++i) {
-        if (capabilities.alphaModes[i] == wgpu::CompositeAlphaMode::Premultiplied) {
+    for (size_t i = 0; i < capabilities.alphaModeCount; ++i)
+    {
+        if (capabilities.alphaModes[i] == wgpu::CompositeAlphaMode::Premultiplied)
+        {
             alphaMode = wgpu::CompositeAlphaMode::Premultiplied;
         }
     }
@@ -370,8 +414,10 @@ bool RenderTarget::ConfigureSurface(ANativeWindowPtr window, uint32_t width, uin
     return true;
 }
 
-void RenderTarget::ReleaseSurface() {
-    if (surface_ != nullptr) {
+void RenderTarget::ReleaseSurface()
+{
+    if (surface_ != nullptr)
+    {
         surface_.Unconfigure();
         surface_ = nullptr;
     }
@@ -380,7 +426,8 @@ void RenderTarget::ReleaseSurface() {
 }
 
 bool RenderTarget::Render(const EyeViews& eyes, const SceneDraws& scene,
-                          std::array<XrCompositionLayerProjectionView, 2>& views) {
+                          std::array<XrCompositionLayerProjectionView, 2>& views)
+{
     if (surface_ == nullptr) return false;
 
     std::vector<uint8_t> uniformData(kUniformBufferSize);
@@ -388,7 +435,8 @@ bool RenderTarget::Render(const EyeViews& eyes, const SceneDraws& scene,
     r_.queue_.WriteBuffer(uniformBuffer_, 0, uniformData.data(), uniformData.size());
     const auto lineCount =
             static_cast<uint32_t>(std::min<size_t>(scene.lines.size(), kMaxLineVertices));
-    if (lineCount > 0) {
+    if (lineCount > 0)
+    {
         r_.queue_.WriteBuffer(lineBuffer_, 0, scene.lines.data(), lineCount * sizeof(Vertex));
     }
     const auto drawCount = static_cast<uint32_t>(std::min<size_t>(scene.draws.size(), kMaxDraws));
@@ -396,7 +444,8 @@ bool RenderTarget::Render(const EyeViews& eyes, const SceneDraws& scene,
     wgpu::SurfaceTexture surfaceTexture;
     surface_.GetCurrentTexture(&surfaceTexture);
     if (surfaceTexture.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal &&
-        surfaceTexture.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessSuboptimal) {
+        surfaceTexture.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessSuboptimal)
+    {
         LOGE("GetCurrentTexture failed: %d", static_cast<int>(surfaceTexture.status));
         return false;
     }
@@ -418,7 +467,8 @@ bool RenderTarget::Render(const EyeViews& eyes, const SceneDraws& scene,
 
     wgpu::CommandEncoder encoder = r_.device_.CreateCommandEncoder();
     wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&passDescriptor);
-    for (uint32_t eye = 0; eye < 2; ++eye) {
+    for (uint32_t eye = 0; eye < 2; ++eye)
+    {
         const EyeView& view = eyes[eye];
         pass.SetViewport(static_cast<float>(view.viewportX), static_cast<float>(view.viewportY),
                          static_cast<float>(view.viewportWidth),
@@ -426,16 +476,20 @@ bool RenderTarget::Render(const EyeViews& eyes, const SceneDraws& scene,
         pass.SetScissorRect(view.viewportX, view.viewportY, view.viewportWidth,
                             view.viewportHeight);
 
-        for (uint32_t i = 0; i < drawCount; ++i) {
+        for (uint32_t i = 0; i < drawCount; ++i)
+        {
             const Draw& draw = scene.draws[i];
             const uint32_t offset = UniformOffset(eye, i);
-            if (draw.mesh == Draw::Mesh::Lines) {
+            if (draw.mesh == Draw::Mesh::Lines)
+            {
                 if (lineCount == 0) continue;
                 pass.SetPipeline(r_.linePipeline_);
                 pass.SetBindGroup(0, bindGroup_, 1, &offset);
                 pass.SetVertexBuffer(0, lineBuffer_);
                 pass.Draw(lineCount);
-            } else {
+            }
+            else
+            {
                 pass.SetPipeline(r_.litPipeline_);
                 pass.SetBindGroup(0, bindGroup_, 1, &offset);
                 pass.SetVertexBuffer(0, r_.cubeVertexBuffer_);
@@ -449,7 +503,8 @@ bool RenderTarget::Render(const EyeViews& eyes, const SceneDraws& scene,
     r_.queue_.Submit(1, &commands);
     surface_.Present();
 
-    for (uint32_t eye = 0; eye < 2; ++eye) {
+    for (uint32_t eye = 0; eye < 2; ++eye)
+    {
         views[eye].subImage.swapchain = swapchain_.get();
         views[eye].subImage.imageRect.offset = {static_cast<int32_t>(eyes[eye].viewportX), 0};
         views[eye].subImage.imageRect.extent = {static_cast<int32_t>(eyes[eye].viewportWidth),

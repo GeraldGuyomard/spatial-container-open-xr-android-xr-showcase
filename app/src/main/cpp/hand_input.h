@@ -28,7 +28,8 @@
 
 #include "handle_ptr.h"
 
-class HandState {
+class HandState
+{
 public:
     bool aimValid = false;
     XrVector3f rayOrigin{};
@@ -40,7 +41,8 @@ public:
     bool pinchStarted = false;  // True on the frame the pinch closes.
 };
 
-class HandInput {
+class HandInput
+{
 public:
     HandInput() = default;
     HandInput(const HandInput&) = delete;

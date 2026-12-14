@@ -17,14 +17,16 @@
 #include "scene.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cassert>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
-void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices) {
+void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices)
+{
     using Float3 = std::array<float, 3>;
-    class Face {
+    class Face
+    {
     public:
         Float3 normal{};
         Float3 u{};
@@ -39,12 +41,15 @@ void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices) {
             {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}, {0.26f, 0.52f, 0.96f}},
             {{0, 0, -1}, {-1, 0, 0}, {0, 1, 0}, {0.70f, 0.40f, 0.90f}},
     }};
-    for (const Face& f : faces) {
+    for (const Face& f : faces)
+    {
         const auto base = static_cast<uint16_t>(vertices->size());
         constexpr std::array<std::pair<int, int>, 4> kCorners{{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}};
-        for (const auto& [su, sv] : kCorners) {
+        for (const auto& [su, sv] : kCorners)
+        {
             Vertex vertex{};
-            for (int i = 0; i < 3; ++i) {
+            for (int i = 0; i < 3; ++i)
+            {
                 vertex.position[i] = f.normal[i] + su * f.u[i] + sv * f.v[i];
                 vertex.normal[i] = f.normal[i];
                 vertex.color[i] = f.color[i];
@@ -55,9 +60,11 @@ void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices) {
     }
 }
 
-EyeViews BuildEyeViews(const std::array<XrView, 2>& views, uint32_t eyeWidth, uint32_t eyeHeight) {
+EyeViews BuildEyeViews(const std::array<XrView, 2>& views, uint32_t eyeWidth, uint32_t eyeHeight)
+{
     EyeViews eyes{};
-    for (uint32_t eye = 0; eye < eyes.size(); ++eye) {
+    for (uint32_t eye = 0; eye < eyes.size(); ++eye)
+    {
         const Mat4 view = Mat4::FromPose(views[eye].pose).RigidInverse();
         eyes[eye].viewProjection = Mat4::Projection(views[eye].fov, kNearZ, kFarZ) * view;
         eyes[eye].viewportX = eye * eyeWidth;
@@ -68,7 +75,8 @@ EyeViews BuildEyeViews(const std::array<XrView, 2>& views, uint32_t eyeWidth, ui
     return eyes;
 }
 
-namespace {
+namespace
+{
 
 // Placed "containers": a box of this half size resting on the plane, with the cube inside.
 constexpr float kBoxHalf = 0.15f;
@@ -85,19 +93,25 @@ constexpr Color kRayMissColor{0.45f, 0.45f, 0.50f};
 constexpr Color kMarkerColor{1.00f, 0.85f, 0.25f};
 
 void AddLine(std::vector<Vertex>* lines, const XrVector3f& a, const XrVector3f& b,
-             const Color& color) {
+             const Color& color)
+{
     if (lines->size() + 2 > kMaxLineVertices) return;
     for (const XrVector3f& p : {a, b}) lines->push_back({{p.x, p.y, p.z}, {0, 0, 0}, color});
 }
 
 // The 12 edges of an axis-aligned box.
 void AddBoxEdges(std::vector<Vertex>* lines, const XrVector3f& center, float half,
-                 const Color& color) {
-    auto corner = [&](int i) {
-        return center + XrVector3f{i & 1 ? half : -half, i & 2 ? half : -half, i & 4 ? half : -half};
+                 const Color& color)
+{
+    auto corner = [&](int i)
+    {
+        return center + XrVector3f{(i & 1) != 0 ? half : -half, (i & 2) != 0 ? half : -half,
+                                   (i & 4) != 0 ? half : -half};
     };
-    for (int a = 0; a < 8; ++a) {
-        for (int bit : {1, 2, 4}) {
+    for (int a = 0; a < 8; ++a)
+    {
+        for (int bit : {1, 2, 4})
+        {
             if ((a & bit) == 0) AddLine(lines, corner(a), corner(a | bit), color);
         }
     }
@@ -106,17 +120,20 @@ void AddBoxEdges(std::vector<Vertex>* lines, const XrVector3f& center, float hal
 // A flat ring on the surface at `center`, plus a short tick along the normal. While pinching,
 // spokes fill it in.
 void AddHitMarker(std::vector<Vertex>* lines, const XrVector3f& center, const XrVector3f& normal,
-                  bool pinching) {
+                  bool pinching)
+{
     const XrVector3f reference =
             std::fabs(normal.x) < 0.9f ? XrVector3f{1, 0, 0} : XrVector3f{0, 0, 1};
     const XrVector3f u = Normalize(Cross(normal, reference));
     const XrVector3f v = Cross(normal, u);
     const XrVector3f lifted = center + normal * 0.003f;  // Avoid z-fighting with the plane.
-    auto onRing = [&](int i) {
+    auto onRing = [&](int i)
+    {
         const float angle = 2.0f * 3.14159265f * static_cast<float>(i) / kRingSegments;
         return lifted + u * (kRingRadius * std::cos(angle)) + v * (kRingRadius * std::sin(angle));
     };
-    for (int i = 0; i < kRingSegments; ++i) {
+    for (int i = 0; i < kRingSegments; ++i)
+    {
         AddLine(lines, onRing(i), onRing(i + 1), kMarkerColor);
         if (pinching && i % 2 == 0) AddLine(lines, lifted, onRing(i), kMarkerColor);
     }
@@ -125,18 +142,22 @@ void AddHitMarker(std::vector<Vertex>* lines, const XrVector3f& center, const Xr
 
 }  // namespace
 
-void BuildScene(const SceneInput& in, SceneDraws* out) {
+void BuildScene(const SceneInput& in, SceneDraws* out)
+{
     out->draws.clear();
     out->lines.clear();
     std::vector<Vertex>& lines = out->lines;
 
-    for (const ScenePlane& plane : in.planes) {
-        for (size_t i = 0; i < plane.corners.size(); ++i) {
+    for (const ScenePlane& plane : in.planes)
+    {
+        for (size_t i = 0; i < plane.corners.size(); ++i)
+        {
             AddLine(&lines, plane.corners[i], plane.corners[(i + 1) % plane.corners.size()],
                     kPlaneColor);
         }
     }
-    for (const SceneRay& ray : in.rays) {
+    for (const SceneRay& ray : in.rays)
+    {
         if (!ray.visible) continue;
         AddLine(&lines, ray.origin, ray.end, ray.hit ? kRayHitColor : kRayMissColor);
         if (ray.hit) AddHitMarker(&lines, ray.end, ray.hitNormal, ray.pinching);
@@ -145,7 +166,8 @@ void BuildScene(const SceneInput& in, SceneDraws* out) {
     // One draw for every line, already in world space.
     out->draws.push_back({Draw::Mesh::Lines, in.worldToContainer, {1.0f, 1.0f, 1.0f, 0.0f}});
 
-    for (const SceneCube& cube : in.cubes) {
+    for (const SceneCube& cube : in.cubes)
+    {
         if (out->draws.size() >= kMaxDraws) break;
         const float age = in.timeSeconds - cube.spawnSeconds;
         const float grow = std::clamp(age / kSpawnSeconds, 0.0f, 1.0f);
@@ -158,11 +180,14 @@ void BuildScene(const SceneInput& in, SceneDraws* out) {
     }
 }
 
-void PackUniforms(const EyeViews& eyes, const SceneDraws& scene, std::span<uint8_t> out) {
+void PackUniforms(const EyeViews& eyes, const SceneDraws& scene, std::span<uint8_t> out)
+{
     assert(out.size() >= kUniformBufferSize);
     std::fill(out.begin(), out.end(), uint8_t{0});
-    for (uint32_t eye = 0; eye < eyes.size(); ++eye) {
-        for (uint32_t i = 0; i < scene.draws.size() && i < kMaxDraws; ++i) {
+    for (uint32_t eye = 0; eye < eyes.size(); ++eye)
+    {
+        for (uint32_t i = 0; i < scene.draws.size() && i < kMaxDraws; ++i)
+        {
             const Draw& draw = scene.draws[i];
             Uniforms u{};
             u.mvp.m = (eyes[eye].viewProjection * draw.model).m;

@@ -36,8 +36,8 @@
 #include <openxr/openxr_platform.h>
 #include <webgpu/webgpu_cpp.h>
 
-#include <cstdint>
 #include <array>
+#include <cstdint>
 #include <memory>
 
 #include "handle_ptr.h"
@@ -45,7 +45,8 @@
 
 class RenderTarget;
 
-class Renderer {
+class Renderer
+{
 public:
     explicit Renderer(JavaVM* vm) : vm_(vm) {}
     Renderer(const Renderer&) = delete;
@@ -93,10 +94,11 @@ private:
     wgpu::RenderPipeline linePipeline_;
 };
 
-// The surface swapchain, depth texture, uniforms and line vertices of one container. Every container submits its
-// own layer in the same frame, so containers can't share swapchains. The device, pipelines and
-// geometry come from the Renderer, which outlives every target.
-class RenderTarget {
+// The surface swapchain, depth texture, uniforms and line vertices of one container. Every
+// container submits its own layer in the same frame, so containers can't share swapchains. The
+// device, pipelines and geometry come from the Renderer, which outlives every target.
+class RenderTarget
+{
 public:
     explicit RenderTarget(Renderer& renderer);
     ~RenderTarget() { DestroySwapchains(); }
@@ -124,7 +126,8 @@ private:
     // Destroyed in reverse declaration order: depth texture, Dawn surface, window, swapchain, the
     // swapchain's Java Surface, then the buffers.
     wgpu::Buffer uniformBuffer_;
-    wgpu::Buffer lineBuffer_;  // The frame's line vertices (kMaxLineVertices), rewritten each frame.
+    wgpu::Buffer
+            lineBuffer_;  // The frame's line vertices (kMaxLineVertices), rewritten each frame.
     wgpu::BindGroup bindGroup_;
     GlobalRefPtr surfaceRef_;  // The swapchain's Java Surface.
     XrSwapchainPtr swapchain_;

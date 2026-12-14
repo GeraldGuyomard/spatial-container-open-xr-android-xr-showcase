@@ -34,7 +34,8 @@
 constexpr float kNearZ = 0.05f;
 constexpr float kFarZ = 100.0f;
 
-class Vertex {
+class Vertex
+{
 public:
     std::array<float, 3> position{};
     std::array<float, 3> normal{};
@@ -48,7 +49,8 @@ static_assert(sizeof(Vertex) == 9 * sizeof(float), "Vertex is three packed float
 // Unit cube (positions in [-1, 1]) with per-face normals, as an indexed triangle list.
 void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices);
 
-class EyeView {
+class EyeView
+{
 public:
     // Projection uses [0, 1] clip depth and +Y up in clip space (WebGPU conventions).
     Mat4 viewProjection = Mat4::Identity();
@@ -64,12 +66,14 @@ EyeViews BuildEyeViews(const std::array<XrView, 2>& views, uint32_t eyeWidth, ui
 
 // What the app knows this frame, all in world space (a fixed LOCAL reference space). BuildScene
 // turns it into draws in the container's space.
-class ScenePlane {
+class ScenePlane
+{
 public:
     std::array<XrVector3f, 4> corners{};  // In order around the rectangle.
 };
 
-class SceneRay {
+class SceneRay
+{
 public:
     bool visible = false;
     XrVector3f origin{};
@@ -79,13 +83,15 @@ public:
     bool pinching = false;
 };
 
-class SceneCube {
+class SceneCube
+{
 public:
     XrVector3f base{};  // Where it rests on the plane: the bottom center of its box.
     float spawnSeconds = 0.0f;
 };
 
-class SceneInput {
+class SceneInput
+{
 public:
     float timeSeconds = 0.0f;
     Mat4 worldToContainer = Mat4::Identity();
@@ -99,9 +105,14 @@ constexpr uint32_t kMaxDraws = 48;
 // Capacity of each target's line vertex buffer.
 constexpr uint32_t kMaxLineVertices = 4096;
 
-class Draw {
+class Draw
+{
 public:
-    enum class Mesh { Cube, Lines };
+    enum class Mesh
+    {
+        Cube,
+        Lines
+    };
 
     Mesh mesh = Mesh::Cube;
     Mat4 model = Mat4::Identity();  // Object to container space.
@@ -109,10 +120,11 @@ public:
     std::array<float, 4> tint{1.0f, 1.0f, 1.0f, 0.0f};
 };
 
-class SceneDraws {
+class SceneDraws
+{
 public:
-    std::vector<Draw> draws;   // At most kMaxDraws.
-    std::vector<Vertex> lines; // Line list in world space, drawn by the Lines draw.
+    std::vector<Draw> draws;    // At most kMaxDraws.
+    std::vector<Vertex> lines;  // Line list in world space, drawn by the Lines draw.
 };
 
 void BuildScene(const SceneInput& input, SceneDraws* out);
@@ -121,7 +133,8 @@ void BuildScene(const SceneInput& input, SceneDraws* out);
 constexpr uint32_t kUniformStride = 256;
 constexpr uint32_t kUniformBufferSize = kUniformStride * kMaxDraws * 2;
 
-inline uint32_t UniformOffset(uint32_t eye, uint32_t draw) {
+inline uint32_t UniformOffset(uint32_t eye, uint32_t draw)
+{
     return (eye * kMaxDraws + draw) * kUniformStride;
 }
 

@@ -23,55 +23,70 @@
 
 #include <openxr/openxr.h>
 
-inline XrVector3f operator+(const XrVector3f& a, const XrVector3f& b) {
+inline XrVector3f operator+(const XrVector3f& a, const XrVector3f& b)
+{
     return {a.x + b.x, a.y + b.y, a.z + b.z};
 }
-inline XrVector3f operator-(const XrVector3f& a, const XrVector3f& b) {
+inline XrVector3f operator-(const XrVector3f& a, const XrVector3f& b)
+{
     return {a.x - b.x, a.y - b.y, a.z - b.z};
 }
-inline XrVector3f operator*(const XrVector3f& a, float s) { return {a.x * s, a.y * s, a.z * s}; }
-inline float Dot(const XrVector3f& a, const XrVector3f& b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-inline XrVector3f Cross(const XrVector3f& a, const XrVector3f& b) {
+inline XrVector3f operator*(const XrVector3f& a, float s)
+{
+    return {a.x * s, a.y * s, a.z * s};
+}
+inline float Dot(const XrVector3f& a, const XrVector3f& b)
+{
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+inline XrVector3f Cross(const XrVector3f& a, const XrVector3f& b)
+{
     return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
 }
-inline float Length(const XrVector3f& a) { return std::sqrt(Dot(a, a)); }
-inline XrVector3f Normalize(const XrVector3f& a) {
+inline float Length(const XrVector3f& a)
+{
+    return std::sqrt(Dot(a, a));
+}
+inline XrVector3f Normalize(const XrVector3f& a)
+{
     const float length = Length(a);
     return length > 1e-6f ? a * (1.0f / length) : XrVector3f{0, 0, 0};
 }
 
-class Mat4 {
+class Mat4
+{
 public:
     std::array<float, 16> m{};  // Column-major.
 
-    static Mat4 Identity() {
-        return {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};
-    }
+    static Mat4 Identity() { return {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}; }
 
-    static Mat4 Scale(float s) {
-        return {{s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1}};
-    }
+    static Mat4 Scale(float s) { return {{s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1}}; }
 
-    static Mat4 Scale(float x, float y, float z) {
+    static Mat4 Scale(float x, float y, float z)
+    {
         return {{x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1}};
     }
 
-    static Mat4 Translation(const XrVector3f& t) {
+    static Mat4 Translation(const XrVector3f& t)
+    {
         return {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, t.x, t.y, t.z, 1}};
     }
 
-    static Mat4 RotationY(float radians) {
+    static Mat4 RotationY(float radians)
+    {
         const float c = std::cos(radians), s = std::sin(radians);
         return {{c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1}};
     }
 
-    static Mat4 RotationX(float radians) {
+    static Mat4 RotationX(float radians)
+    {
         const float c = std::cos(radians), s = std::sin(radians);
         return {{1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1}};
     }
 
     // Rigid transform from an OpenXR pose.
-    static Mat4 FromPose(const XrPosef& pose) {
+    static Mat4 FromPose(const XrPosef& pose)
+    {
         const float x = pose.orientation.x, y = pose.orientation.y, z = pose.orientation.z,
                     w = pose.orientation.w;
         Mat4 r{};
@@ -96,12 +111,15 @@ public:
     XrVector3f Position() const { return {m[12], m[13], m[14]}; }
 
     // Inverse of a rigid transform (rotation + translation).
-    Mat4 RigidInverse() const {
+    Mat4 RigidInverse() const
+    {
         Mat4 r{};
-        for (int c = 0; c < 3; ++c) {
+        for (int c = 0; c < 3; ++c)
+        {
             for (int row = 0; row < 3; ++row) r.m[c * 4 + row] = m[row * 4 + c];
         }
-        for (int row = 0; row < 3; ++row) {
+        for (int row = 0; row < 3; ++row)
+        {
             r.m[12 + row] = -(r.m[row] * m[12] + r.m[4 + row] * m[13] + r.m[8 + row] * m[14]);
         }
         r.m[15] = 1;
@@ -109,7 +127,8 @@ public:
     }
 
     // Asymmetric-FOV perspective projection mapping depth to [0, 1].
-    static Mat4 Projection(const XrFovf& fov, float nearZ, float farZ) {
+    static Mat4 Projection(const XrFovf& fov, float nearZ, float farZ)
+    {
         const float l = std::tan(fov.angleLeft), r = std::tan(fov.angleRight);
         const float d = std::tan(fov.angleDown), u = std::tan(fov.angleUp);
         const float w = r - l, h = u - d;
@@ -124,10 +143,13 @@ public:
         return p;
     }
 
-    Mat4 operator*(const Mat4& b) const {
+    Mat4 operator*(const Mat4& b) const
+    {
         Mat4 r{};
-        for (int c = 0; c < 4; ++c) {
-            for (int row = 0; row < 4; ++row) {
+        for (int c = 0; c < 4; ++c)
+        {
+            for (int row = 0; row < 4; ++row)
+            {
                 float sum = 0;
                 for (int k = 0; k < 4; ++k) sum += m[k * 4 + row] * b.m[c * 4 + k];
                 r.m[c * 4 + row] = sum;
