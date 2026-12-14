@@ -36,19 +36,24 @@
 
 #else
 
+#include <array>
 #include <cstddef>
 
 namespace wgsl {
-struct alignas(16) vec4f {
-    float v[4];
+class alignas(16) vec4f {
+public:
+    std::array<float, 4> v{};
 };
-struct alignas(16) mat4x4f {
-    float m[16];  // Column-major, like Mat4: four vec4f columns.
+class alignas(16) mat4x4f {
+public:
+    std::array<float, 16> m{};  // Column-major, like Mat4: four vec4f columns.
 };
 }  // namespace wgsl
 
-#define SHADER_STRUCT(name) struct name {
-#define SHADER_FIELD(type, name) wgsl::type name;
+#define SHADER_STRUCT(name) \
+    class name {            \
+    public:
+#define SHADER_FIELD(type, name) wgsl::type name{};
 #define SHADER_STRUCT_END };
 
 #endif

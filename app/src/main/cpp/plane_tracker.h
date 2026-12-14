@@ -25,30 +25,35 @@
 
 #include <openxr/openxr.h>
 
+#include <array>
 #include <vector>
 
 #include "handle_ptr.h"
 
 // The extensions the tracker needs; XrApp enables them when the runtime offers all three.
-inline constexpr const char* kPlaneTrackingExtensions[] = {
+inline constexpr std::array<const char*, 3> kPlaneTrackingExtensions{
         XR_EXT_FUTURE_EXTENSION_NAME,
         XR_EXT_SPATIAL_ENTITY_EXTENSION_NAME,
         XR_EXT_SPATIAL_PLANE_TRACKING_EXTENSION_NAME,
 };
 
 // A horizontal rectangle in world space.
-struct Plane {
-    XrVector3f center;
-    XrVector3f normal;  // Unit, pointing up.
+class Plane {
+public:
+    XrVector3f center{};
+    XrVector3f normal{};  // Unit, pointing up.
     // Unit vectors along the rectangle's sides, and the half lengths along them.
-    XrVector3f axisU, axisV;
-    float halfU, halfV;
+    XrVector3f axisU{};
+    XrVector3f axisV{};
+    float halfU = 0.0f;
+    float halfV = 0.0f;
 };
 
-struct PlaneHit {
-    XrVector3f point;
-    XrVector3f normal;
-    float distance;  // Along the ray, in meters.
+class PlaneHit {
+public:
+    XrVector3f point{};
+    XrVector3f normal{};
+    float distance = 0.0f;  // Along the ray, in meters.
 };
 
 class PlaneTracker {

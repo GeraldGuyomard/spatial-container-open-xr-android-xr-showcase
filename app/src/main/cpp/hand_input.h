@@ -24,9 +24,12 @@
 
 #include <openxr/openxr.h>
 
+#include <array>
+
 #include "handle_ptr.h"
 
-struct HandState {
+class HandState {
+public:
     bool aimValid = false;
     XrVector3f rayOrigin{};
     XrVector3f rayDirection{};  // Unit.
@@ -50,7 +53,7 @@ public:
 
     // Locates the joints and the aim spaces (0 = left, 1 = right; may be null) in `worldSpace`.
     // Call after xrSyncActions.
-    void Update(XrSpace worldSpace, XrTime time, const XrSpace (&aimSpaces)[2]);
+    void Update(XrSpace worldSpace, XrTime time, const std::array<XrSpace, 2>& aimSpaces);
 
     const HandState& hand(int index) const { return hands_[index]; }
 
@@ -59,8 +62,8 @@ private:
     static constexpr float kPinchClose = 0.015f;
     static constexpr float kPinchRelease = 0.03f;
 
-    HandState hands_[2];
-    XrHandTrackerPtr trackers_[2];
+    std::array<HandState, 2> hands_{};
+    std::array<XrHandTrackerPtr, 2> trackers_;
     PFN_xrCreateHandTrackerEXT xrCreateHandTrackerEXT_ = nullptr;
     PFN_xrDestroyHandTrackerEXT xrDestroyHandTrackerEXT_ = nullptr;
     PFN_xrLocateHandJointsEXT xrLocateHandJointsEXT_ = nullptr;

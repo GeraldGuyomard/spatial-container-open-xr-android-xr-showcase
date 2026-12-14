@@ -21,6 +21,7 @@
 #include <openxr/openxr.h>
 #include <openxr/openxr_platform.h>
 
+#include <array>
 #include <atomic>
 #include <memory>
 #include <vector>
@@ -59,12 +60,14 @@ public:
 
 private:
     // What the container submits in xrEndFrame; must stay alive until that call.
-    struct ContainerSubmission {
+    class ContainerSubmission {
+    public:
         XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
         XrSpatialContainerCompositionLayerViewConfigurationEXT viewConfig{
                 XR_TYPE_SPATIAL_CONTAINER_COMPOSITION_LAYER_VIEW_CONFIGURATION_EXT};
-        XrCompositionLayerProjectionView views[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
-                                                     {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+        std::array<XrCompositionLayerProjectionView, 2> views{
+                XrCompositionLayerProjectionView{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
+                XrCompositionLayerProjectionView{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
         const XrCompositionLayerBaseHeader* layer = nullptr;
         XrSpatialContainerLayerVolumeClippingEXT clipping{
                 XR_TYPE_SPATIAL_CONTAINER_LAYER_VOLUME_CLIPPING_EXT};
@@ -88,14 +91,15 @@ private:
     float Seconds(XrTime time) const;
 
     // A cube placed with a pinch, in world space.
-    struct PlacedCube {
-        XrVector3f base;
-        XrTime placedAt;
+    class PlacedCube {
+    public:
+        XrVector3f base{};
+        XrTime placedAt = 0;
     };
     static constexpr size_t kMaxPlaced = 32;
 
-    JavaVM* vm_;
-    jobject activity_;  // Global ref owned by the caller.
+    JavaVM* vm_ = nullptr;
+    jobject activity_ = nullptr;  // Global ref owned by the caller.
     std::atomic<bool> clearRequested_{false};
     std::atomic<int> planeCount_{0};
     std::atomic<int> placedCount_{0};
@@ -122,12 +126,12 @@ private:
 
     // Interaction state, in world space.
     std::vector<PlacedCube> placed_;
-    PlaneHit hits_[2] = {};
-    bool hitValid_[2] = {false, false};
+    std::array<PlaneHit, 2> hits_{};
+    std::array<bool, 2> hitValid_{};
 
     // Actions belong to actionSet_ and are destroyed with it.
     XrAction aimAction_ = XR_NULL_HANDLE;
-    XrPath handPaths_[2] = {XR_NULL_PATH, XR_NULL_PATH};
+    std::array<XrPath, 2> handPaths_{XR_NULL_PATH, XR_NULL_PATH};
 
     // Owned objects. Members are destroyed in reverse declaration order, so the order below is
     // the teardown order read bottom-up: the container (its render target, space and handle), the
@@ -139,7 +143,7 @@ private:
     std::unique_ptr<Renderer> renderer_;
     XrSessionPtr session_;
     XrActionSetPtr actionSet_;
-    XrSpacePtr aimSpaces_[2];
+    std::array<XrSpacePtr, 2> aimSpaces_;
     XrSpacePtr worldSpace_;
     std::unique_ptr<PlaneTracker> planeTracker_;
     std::unique_ptr<HandInput> handInput_;

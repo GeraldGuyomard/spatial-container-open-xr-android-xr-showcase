@@ -18,24 +18,30 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cassert>
 #include <cstring>
 #include <utility>
 
 void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices) {
-    struct Face {
-        float normal[3], u[3], v[3], color[3];
+    using Float3 = std::array<float, 3>;
+    class Face {
+    public:
+        Float3 normal{};
+        Float3 u{};
+        Float3 v{};
+        Float3 color{};
     };
-    const Face faces[] = {
+    const std::array<Face, 6> faces{{
             {{1, 0, 0}, {0, 0, -1}, {0, 1, 0}, {0.92f, 0.30f, 0.25f}},
             {{-1, 0, 0}, {0, 0, 1}, {0, 1, 0}, {0.25f, 0.75f, 0.35f}},
             {{0, 1, 0}, {1, 0, 0}, {0, 0, -1}, {0.24f, 0.86f, 0.52f}},
             {{0, -1, 0}, {1, 0, 0}, {0, 0, 1}, {0.95f, 0.75f, 0.20f}},
             {{0, 0, 1}, {1, 0, 0}, {0, 1, 0}, {0.26f, 0.52f, 0.96f}},
             {{0, 0, -1}, {-1, 0, 0}, {0, 1, 0}, {0.70f, 0.40f, 0.90f}},
-    };
+    }};
     for (const Face& f : faces) {
         const auto base = static_cast<uint16_t>(vertices->size());
-        constexpr std::pair<int, int> kCorners[] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+        constexpr std::array<std::pair<int, int>, 4> kCorners{{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}};
         for (const auto& [su, sv] : kCorners) {
             Vertex vertex{};
             for (int i = 0; i < 3; ++i) {
@@ -49,9 +55,9 @@ void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices) {
     }
 }
 
-void BuildEyeViews(const XrView (&views)[2], uint32_t eyeWidth, uint32_t eyeHeight,
-                   EyeView (&eyes)[2]) {
-    for (uint32_t eye = 0; eye < 2; ++eye) {
+EyeViews BuildEyeViews(const std::array<XrView, 2>& views, uint32_t eyeWidth, uint32_t eyeHeight) {
+    EyeViews eyes{};
+    for (uint32_t eye = 0; eye < eyes.size(); ++eye) {
         const Mat4 view = Mat4::FromPose(views[eye].pose).RigidInverse();
         eyes[eye].viewProjection = Mat4::Projection(views[eye].fov, kNearZ, kFarZ) * view;
         eyes[eye].viewportX = eye * eyeWidth;
@@ -59,6 +65,7 @@ void BuildEyeViews(const XrView (&views)[2], uint32_t eyeWidth, uint32_t eyeHeig
         eyes[eye].viewportWidth = eyeWidth;
         eyes[eye].viewportHeight = eyeHeight;
     }
+    return eyes;
 }
 
 namespace {
@@ -70,23 +77,22 @@ constexpr float kSpawnSeconds = 0.3f;                // Grow-in animation.
 constexpr float kRingRadius = 0.03f;
 constexpr int kRingSegments = 16;
 
-constexpr float kPlaneColor[3] = {0.30f, 0.80f, 0.95f};
-constexpr float kBoxColor[3] = {0.30f, 0.90f, 1.00f};
-constexpr float kRayHitColor[3] = {1.00f, 1.00f, 1.00f};
-constexpr float kRayMissColor[3] = {0.45f, 0.45f, 0.50f};
-constexpr float kMarkerColor[3] = {1.00f, 0.85f, 0.25f};
+using Color = std::array<float, 3>;
+constexpr Color kPlaneColor{0.30f, 0.80f, 0.95f};
+constexpr Color kBoxColor{0.30f, 0.90f, 1.00f};
+constexpr Color kRayHitColor{1.00f, 1.00f, 1.00f};
+constexpr Color kRayMissColor{0.45f, 0.45f, 0.50f};
+constexpr Color kMarkerColor{1.00f, 0.85f, 0.25f};
 
 void AddLine(std::vector<Vertex>* lines, const XrVector3f& a, const XrVector3f& b,
-             const float (&color)[3]) {
+             const Color& color) {
     if (lines->size() + 2 > kMaxLineVertices) return;
-    for (const XrVector3f& p : {a, b}) {
-        lines->push_back({{p.x, p.y, p.z}, {0, 0, 0}, {color[0], color[1], color[2]}});
-    }
+    for (const XrVector3f& p : {a, b}) lines->push_back({{p.x, p.y, p.z}, {0, 0, 0}, color});
 }
 
 // The 12 edges of an axis-aligned box.
 void AddBoxEdges(std::vector<Vertex>* lines, const XrVector3f& center, float half,
-                 const float (&color)[3]) {
+                 const Color& color) {
     auto corner = [&](int i) {
         return center + XrVector3f{i & 1 ? half : -half, i & 2 ? half : -half, i & 4 ? half : -half};
     };
@@ -125,8 +131,9 @@ void BuildScene(const SceneInput& in, SceneDraws* out) {
     std::vector<Vertex>& lines = out->lines;
 
     for (const ScenePlane& plane : in.planes) {
-        for (int i = 0; i < 4; ++i) {
-            AddLine(&lines, plane.corners[i], plane.corners[(i + 1) % 4], kPlaneColor);
+        for (size_t i = 0; i < plane.corners.size(); ++i) {
+            AddLine(&lines, plane.corners[i], plane.corners[(i + 1) % plane.corners.size()],
+                    kPlaneColor);
         }
     }
     for (const SceneRay& ray : in.rays) {
@@ -151,16 +158,18 @@ void BuildScene(const SceneInput& in, SceneDraws* out) {
     }
 }
 
-void PackUniforms(const EyeView (&eyes)[2], const SceneDraws& scene, uint8_t* out) {
-    std::memset(out, 0, kUniformBufferSize);
-    for (uint32_t eye = 0; eye < 2; ++eye) {
+void PackUniforms(const EyeViews& eyes, const SceneDraws& scene, std::span<uint8_t> out) {
+    assert(out.size() >= kUniformBufferSize);
+    std::fill(out.begin(), out.end(), uint8_t{0});
+    for (uint32_t eye = 0; eye < eyes.size(); ++eye) {
         for (uint32_t i = 0; i < scene.draws.size() && i < kMaxDraws; ++i) {
             const Draw& draw = scene.draws[i];
             Uniforms u{};
-            std::memcpy(u.mvp.m, (eyes[eye].viewProjection * draw.model).m, sizeof(u.mvp.m));
-            std::memcpy(u.model.m, draw.model.m, sizeof(u.model.m));
-            std::memcpy(u.tint.v, draw.tint, sizeof(u.tint.v));
-            std::memcpy(out + UniformOffset(eye, i), &u, sizeof(u));
+            u.mvp.m = (eyes[eye].viewProjection * draw.model).m;
+            u.model.m = draw.model.m;
+            u.tint.v = draw.tint;
+            // Uniforms is trivially copyable, laid out like the WGSL struct (shader_types.h).
+            std::memcpy(out.data() + UniformOffset(eye, i), &u, sizeof(u));
         }
     }
 }

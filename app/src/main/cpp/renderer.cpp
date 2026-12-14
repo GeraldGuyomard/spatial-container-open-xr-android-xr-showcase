@@ -21,6 +21,8 @@
 #include <android/native_window_jni.h>
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <string>
 #include <utility>
 #include <vector>
@@ -77,20 +79,22 @@ bool Renderer::CreateEglContext() {
     if (display == EGL_NO_DISPLAY || !eglInitialize(display, nullptr, nullptr)) return false;
     eglDisplay_ = EglDisplayPtr(display);
 
-    const EGLint configAttribs[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
-                                    EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
-                                    EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
-                                    EGL_ALPHA_SIZE, 8, EGL_NONE};
+    const std::array<EGLint, 13> configAttribs{EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
+                                               EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+                                               EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8,
+                                               EGL_ALPHA_SIZE, 8, EGL_NONE};
     EGLint numConfigs = 0;
-    if (!eglChooseConfig(display, configAttribs, &eglConfig_, 1, &numConfigs) || numConfigs == 0) {
+    if (!eglChooseConfig(display, configAttribs.data(), &eglConfig_, 1, &numConfigs) ||
+        numConfigs == 0) {
         LOGE("eglChooseConfig failed");
         return false;
     }
-    const EGLint contextAttribs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
-    eglContext_ = EglContextPtr(eglCreateContext(display, eglConfig_, EGL_NO_CONTEXT, contextAttribs),
-                                EglContextDeleter{display});
-    const EGLint surfaceAttribs[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
-    eglSurface_ = EglSurfacePtr(eglCreatePbufferSurface(display, eglConfig_, surfaceAttribs),
+    const std::array<EGLint, 3> contextAttribs{EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    eglContext_ = EglContextPtr(
+            eglCreateContext(display, eglConfig_, EGL_NO_CONTEXT, contextAttribs.data()),
+            EglContextDeleter{display});
+    const std::array<EGLint, 5> surfaceAttribs{EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+    eglSurface_ = EglSurfacePtr(eglCreatePbufferSurface(display, eglConfig_, surfaceAttribs.data()),
                                 EglSurfaceDeleter{display});
     if (!eglContext_ || !eglSurface_ ||
         !eglMakeCurrent(display, eglSurface_.get(), eglSurface_.get(), eglContext_.get())) {
@@ -200,16 +204,19 @@ void Renderer::EnsurePipelines(wgpu::TextureFormat format) {
     pipelineLayoutDescriptor.bindGroupLayouts = &bindGroupLayout_;
     wgpu::PipelineLayout pipelineLayout = device_.CreatePipelineLayout(&pipelineLayoutDescriptor);
 
-    wgpu::VertexAttribute attributes[3]{};
-    for (uint32_t i = 0; i < 3; ++i) {
+    // Shader locations 0, 1, 2: position, normal, colour.
+    constexpr std::array<uint64_t, 3> kOffsets{offsetof(Vertex, position), offsetof(Vertex, normal),
+                                               offsetof(Vertex, color)};
+    std::array<wgpu::VertexAttribute, 3> attributes{};
+    for (uint32_t i = 0; i < attributes.size(); ++i) {
         attributes[i].format = wgpu::VertexFormat::Float32x3;
-        attributes[i].offset = i * 3 * sizeof(float);
+        attributes[i].offset = kOffsets[i];
         attributes[i].shaderLocation = i;
     }
     wgpu::VertexBufferLayout vertexLayout{};
     vertexLayout.arrayStride = sizeof(Vertex);
-    vertexLayout.attributeCount = 3;
-    vertexLayout.attributes = attributes;
+    vertexLayout.attributeCount = attributes.size();
+    vertexLayout.attributes = attributes.data();
 
     wgpu::ColorTargetState colorTarget{};
     colorTarget.format = surfaceFormat_;
@@ -372,12 +379,12 @@ void RenderTarget::ReleaseSurface() {
     window_.reset();
 }
 
-bool RenderTarget::Render(const EyeView (&eyes)[2], const SceneDraws& scene,
-                          XrCompositionLayerProjectionView (&views)[2]) {
+bool RenderTarget::Render(const EyeViews& eyes, const SceneDraws& scene,
+                          std::array<XrCompositionLayerProjectionView, 2>& views) {
     if (surface_ == nullptr) return false;
 
     std::vector<uint8_t> uniformData(kUniformBufferSize);
-    PackUniforms(eyes, scene, uniformData.data());
+    PackUniforms(eyes, scene, uniformData);
     r_.queue_.WriteBuffer(uniformBuffer_, 0, uniformData.data(), uniformData.size());
     const auto lineCount =
             static_cast<uint32_t>(std::min<size_t>(scene.lines.size(), kMaxLineVertices));

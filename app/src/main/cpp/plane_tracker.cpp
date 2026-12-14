@@ -17,8 +17,8 @@
 #include "plane_tracker.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <iterator>
 #include <utility>
 
 #include "log.h"
@@ -31,7 +31,7 @@ constexpr XrTime kRediscoverNs = 3'000'000'000LL;
 // A plane counts as horizontal and facing up when its normal is within ~25 degrees of +Y.
 constexpr float kMinUpDot = 0.9f;
 
-constexpr XrSpatialComponentTypeEXT kComponents[] = {
+constexpr std::array<XrSpatialComponentTypeEXT, 2> kComponents{
         XR_SPATIAL_COMPONENT_TYPE_BOUNDED_2D_EXT,
         XR_SPATIAL_COMPONENT_TYPE_PLANE_ALIGNMENT_EXT,
 };
@@ -90,13 +90,13 @@ bool PlaneTracker::Initialize(XrInstance instance, XrSystemId systemId, XrSessio
     XrSpatialCapabilityConfigurationPlaneTrackingEXT planeConfig{
             XR_TYPE_SPATIAL_CAPABILITY_CONFIGURATION_PLANE_TRACKING_EXT};
     planeConfig.capability = XR_SPATIAL_CAPABILITY_PLANE_TRACKING_EXT;
-    planeConfig.enabledComponentCount = static_cast<uint32_t>(std::size(kComponents));
-    planeConfig.enabledComponents = kComponents;
-    const XrSpatialCapabilityConfigurationBaseHeaderEXT* configs[] = {
+    planeConfig.enabledComponentCount = static_cast<uint32_t>(kComponents.size());
+    planeConfig.enabledComponents = kComponents.data();
+    const std::array<const XrSpatialCapabilityConfigurationBaseHeaderEXT*, 1> configs{
             reinterpret_cast<const XrSpatialCapabilityConfigurationBaseHeaderEXT*>(&planeConfig)};
     XrSpatialContextCreateInfoEXT createInfo{XR_TYPE_SPATIAL_CONTEXT_CREATE_INFO_EXT};
-    createInfo.capabilityConfigCount = 1;
-    createInfo.capabilityConfigs = configs;
+    createInfo.capabilityConfigCount = static_cast<uint32_t>(configs.size());
+    createInfo.capabilityConfigs = configs.data();
     const XrResult result = xrCreateSpatialContextAsyncEXT_(session, &createInfo, &contextFuture_);
     if (XR_FAILED(result)) {
         // Typically XR_ERROR_PERMISSION_INSUFFICIENT without SCENE_UNDERSTANDING_COARSE.
@@ -160,8 +160,8 @@ void PlaneTracker::StartDiscovery() {
     discoveryWanted_ = false;
     XrSpatialDiscoverySnapshotCreateInfoEXT createInfo{
             XR_TYPE_SPATIAL_DISCOVERY_SNAPSHOT_CREATE_INFO_EXT};
-    createInfo.componentTypeCount = static_cast<uint32_t>(std::size(kComponents));
-    createInfo.componentTypes = kComponents;
+    createInfo.componentTypeCount = static_cast<uint32_t>(kComponents.size());
+    createInfo.componentTypes = kComponents.data();
     const XrResult result =
             xrCreateSpatialDiscoverySnapshotAsyncEXT_(context_.get(), &createInfo, &discoveryFuture_);
     if (XR_FAILED(result)) {
@@ -193,8 +193,8 @@ void PlaneTracker::CompleteDiscovery(XrSpace worldSpace, XrTime time) {
 void PlaneTracker::ReadPlanes(XrSpatialSnapshotEXT snapshot) {
     XrSpatialComponentDataQueryConditionEXT condition{
             XR_TYPE_SPATIAL_COMPONENT_DATA_QUERY_CONDITION_EXT};
-    condition.componentTypeCount = static_cast<uint32_t>(std::size(kComponents));
-    condition.componentTypes = kComponents;
+    condition.componentTypeCount = static_cast<uint32_t>(kComponents.size());
+    condition.componentTypes = kComponents.data();
 
     // Two-call idiom: the entity count first, then the data.
     XrSpatialComponentDataQueryResultEXT queryResult{XR_TYPE_SPATIAL_COMPONENT_DATA_QUERY_RESULT_EXT};

@@ -59,7 +59,7 @@ bool HandInput::Initialize(XrInstance instance, XrSession session) {
     return true;
 }
 
-void HandInput::Update(XrSpace worldSpace, XrTime time, const XrSpace (&aimSpaces)[2]) {
+void HandInput::Update(XrSpace worldSpace, XrTime time, const std::array<XrSpace, 2>& aimSpaces) {
     for (int index = 0; index < 2; ++index) {
         HandState& hand = hands_[index];
         const bool wasPinching = hand.pinching;
@@ -79,10 +79,10 @@ void HandInput::Update(XrSpace worldSpace, XrTime time, const XrSpace (&aimSpace
 
         hand.jointsValid = false;
         if (trackers_[index]) {
-            XrHandJointLocationEXT joints[XR_HAND_JOINT_COUNT_EXT];
+            std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT> joints{};
             XrHandJointLocationsEXT locations{XR_TYPE_HAND_JOINT_LOCATIONS_EXT};
-            locations.jointCount = XR_HAND_JOINT_COUNT_EXT;
-            locations.jointLocations = joints;
+            locations.jointCount = static_cast<uint32_t>(joints.size());
+            locations.jointLocations = joints.data();
             XrHandJointsLocateInfoEXT locateInfo{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT};
             locateInfo.baseSpace = worldSpace;
             locateInfo.time = time;

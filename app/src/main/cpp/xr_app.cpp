@@ -20,9 +20,10 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
-#include <iterator>
+#include <array>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 
 
@@ -53,10 +54,16 @@ bool LoadFunction(XrInstance instance, const char* name, T* function) {
     return true;
 }
 
-bool HasExtension(const std::vector<XrExtensionProperties>& extensions, const char* name) {
+bool HasExtension(const std::vector<XrExtensionProperties>& extensions, std::string_view name) {
     return std::any_of(extensions.begin(), extensions.end(), [name](const auto& extension) {
-        return std::strcmp(extension.extensionName, name) == 0;
+        return name == extension.extensionName;
     });
+}
+
+// Copies `text` into a fixed-size name field of an OpenXR struct, truncated and null-terminated.
+void CopyName(std::span<char> field, std::string_view text) {
+    const size_t length = text.copy(field.data(), field.size() - 1);
+    field[length] = '\0';
 }
 
 const char* HandName(int hand) { return hand == 0 ? "left" : "right"; }
@@ -136,8 +143,8 @@ bool XrApp::CreateInstance() {
     if (hasHandInteraction_) extensions.push_back(XR_EXT_HAND_INTERACTION_EXTENSION_NAME);
     hasHandTracking_ = HasExtension(available, XR_EXT_HAND_TRACKING_EXTENSION_NAME);
     if (hasHandTracking_) extensions.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
-    hasPlaneTracking_ = std::all_of(std::begin(kPlaneTrackingExtensions),
-                                    std::end(kPlaneTrackingExtensions),
+    hasPlaneTracking_ = std::all_of(kPlaneTrackingExtensions.begin(),
+                                    kPlaneTrackingExtensions.end(),
                                     [&](const char* name) { return HasExtension(available, name); });
     if (hasPlaneTracking_) {
         for (const char* name : kPlaneTrackingExtensions) extensions.push_back(name);
@@ -149,10 +156,9 @@ bool XrApp::CreateInstance() {
 
     XrInstanceCreateInfo createInfo{XR_TYPE_INSTANCE_CREATE_INFO};
     createInfo.next = &androidInfo;
-    std::strncpy(createInfo.applicationInfo.applicationName, "SpatialContainerDemo",
-                 XR_MAX_APPLICATION_NAME_SIZE - 1);
+    CopyName(createInfo.applicationInfo.applicationName, "SpatialContainerDemo");
     createInfo.applicationInfo.applicationVersion = 1;
-    std::strncpy(createInfo.applicationInfo.engineName, "Dawn", XR_MAX_ENGINE_NAME_SIZE - 1);
+    CopyName(createInfo.applicationInfo.engineName, "Dawn");
     createInfo.applicationInfo.apiVersion = XR_API_VERSION_1_1;
     createInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
     createInfo.enabledExtensionNames = extensions.data();
@@ -257,8 +263,8 @@ bool XrApp::CreateSession() {
 
 void XrApp::CreateActions() {
     XrActionSetCreateInfo actionSetInfo{XR_TYPE_ACTION_SET_CREATE_INFO};
-    std::strcpy(actionSetInfo.actionSetName, "pointing");
-    std::strcpy(actionSetInfo.localizedActionSetName, "Pointing");
+    CopyName(actionSetInfo.actionSetName, "pointing");
+    CopyName(actionSetInfo.localizedActionSetName, "Pointing");
     XrActionSet actionSet = XR_NULL_HANDLE;
     if (XR_FAILED(xrCreateActionSet(instance_.get(), &actionSetInfo, &actionSet))) return;
     actionSet_ = XrActionSetPtr(actionSet);
@@ -267,11 +273,11 @@ void XrApp::CreateActions() {
     xrStringToPath(instance_.get(), "/user/hand/right", &handPaths_[1]);
 
     XrActionCreateInfo actionInfo{XR_TYPE_ACTION_CREATE_INFO};
-    actionInfo.countSubactionPaths = 2;
-    actionInfo.subactionPaths = handPaths_;
+    actionInfo.countSubactionPaths = static_cast<uint32_t>(handPaths_.size());
+    actionInfo.subactionPaths = handPaths_.data();
     actionInfo.actionType = XR_ACTION_TYPE_POSE_INPUT;
-    std::strcpy(actionInfo.actionName, "aim");
-    std::strcpy(actionInfo.localizedActionName, "Aim");
+    CopyName(actionInfo.actionName, "aim");
+    CopyName(actionInfo.localizedActionName, "Aim");
     if (XR_FAILED(xrCreateAction(actionSet_.get(), &actionInfo, &aimAction_))) return;
 
     // Only the aim pose is bound: the pinch comes from the hand joints (HandInput).
@@ -308,10 +314,10 @@ void XrApp::CreateActions() {
         }
     }
 
-    const XrActionSet actionSets[] = {actionSet_.get()};
+    const std::array<XrActionSet, 1> actionSets{actionSet_.get()};
     XrSessionActionSetsAttachInfo attachInfo{XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO};
-    attachInfo.countActionSets = 1;
-    attachInfo.actionSets = actionSets;
+    attachInfo.countActionSets = static_cast<uint32_t>(actionSets.size());
+    attachInfo.actionSets = actionSets.data();
     xrAttachSessionActionSets(session_.get(), &attachInfo);
 }
 
@@ -499,7 +505,7 @@ void XrApp::UpdateInteraction(XrTime time) {
     planeCount_ = planeTracker_ ? static_cast<int>(planeTracker_->planes().size()) : 0;
 
     if (handInput_) {
-        const XrSpace aimSpaces[2] = {aimSpaces_[0].get(), aimSpaces_[1].get()};
+        const std::array<XrSpace, 2> aimSpaces{aimSpaces_[0].get(), aimSpaces_[1].get()};
         handInput_->Update(worldSpace_.get(), time, aimSpaces);
     }
     for (int index = 0; index < 2; ++index) {
@@ -585,14 +591,15 @@ bool XrApp::RenderContainer(XrTime displayTime, ContainerSubmission* out) {
     locateInfo.viewLocateInfoCount = 1;
     locateInfo.viewLocateInfos = &viewLocateInfo;
     XrSpatialContainerViewStateEXT viewState{XR_TYPE_SPATIAL_CONTAINER_VIEW_STATE_EXT};
-    XrView views[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+    std::array<XrView, 2> views{XrView{XR_TYPE_VIEW}, XrView{XR_TYPE_VIEW}};
 
     constexpr XrViewStateFlags kPoseValid =
             XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
     // frameState.shouldRender is not used: with spatial containers the session stays IDLE
     // (it is never begun), so the container's shouldSubmitLayers decides instead.
     const XrResult locateResult =
-            xrLocateSpatialContainerViewsEXT_(session_.get(), &locateInfo, 1, &viewState, 2, views);
+            xrLocateSpatialContainerViewsEXT_(session_.get(), &locateInfo, 1, &viewState,
+                                              static_cast<uint32_t>(views.size()), views.data());
     const bool canSubmit = XR_SUCCEEDED(locateResult) && viewState.shouldSubmitLayers &&
                            (viewState.viewStateFlags & kPoseValid) == kPoseValid;
     if (canSubmit != lastCanSubmit_) {
@@ -631,9 +638,8 @@ bool XrApp::RenderContainer(XrTime displayTime, ContainerSubmission* out) {
     SceneDraws draws;
     BuildScene(input, &draws);
 
-    EyeView eyes[2];
-    BuildEyeViews(views, eyeWidth, eyeHeight, eyes);
-    for (uint32_t eye = 0; eye < 2; ++eye) {
+    const EyeViews eyes = BuildEyeViews(views, eyeWidth, eyeHeight);
+    for (uint32_t eye = 0; eye < views.size(); ++eye) {
         out->views[eye].pose = views[eye].pose;
         out->views[eye].fov = views[eye].fov;
     }
@@ -643,8 +649,8 @@ bool XrApp::RenderContainer(XrTime displayTime, ContainerSubmission* out) {
     out->projection.next = &out->viewConfig;
     out->projection.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     out->projection.space = containerSpace_.get();
-    out->projection.viewCount = 2;
-    out->projection.views = out->views;
+    out->projection.viewCount = static_cast<uint32_t>(out->views.size());
+    out->projection.views = out->views.data();
     out->layer = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&out->projection);
     return true;
 }

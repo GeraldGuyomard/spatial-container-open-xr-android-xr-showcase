@@ -18,6 +18,7 @@
 
 #pragma once
 
+#include <array>
 #include <cmath>
 
 #include <openxr/openxr.h>
@@ -39,8 +40,9 @@ inline XrVector3f Normalize(const XrVector3f& a) {
     return length > 1e-6f ? a * (1.0f / length) : XrVector3f{0, 0, 0};
 }
 
-struct Mat4 {
-    float m[16];  // Column-major.
+class Mat4 {
+public:
+    std::array<float, 16> m{};  // Column-major.
 
     static Mat4 Identity() {
         return {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}};

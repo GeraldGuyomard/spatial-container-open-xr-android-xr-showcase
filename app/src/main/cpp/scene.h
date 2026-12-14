@@ -21,7 +21,10 @@
 
 #include <openxr/openxr.h>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "shader_types.h"
@@ -31,32 +34,43 @@
 constexpr float kNearZ = 0.05f;
 constexpr float kFarZ = 100.0f;
 
-struct Vertex {
-    float position[3];
-    float normal[3];
-    float color[3];
+class Vertex {
+public:
+    std::array<float, 3> position{};
+    std::array<float, 3> normal{};
+    std::array<float, 3> color{};
 };
+// The renderer's vertex layout: three tightly packed float3 attributes.
+static_assert(offsetof(Vertex, normal) == 3 * sizeof(float), "Vertex.normal follows position");
+static_assert(offsetof(Vertex, color) == 6 * sizeof(float), "Vertex.color follows normal");
+static_assert(sizeof(Vertex) == 9 * sizeof(float), "Vertex is three packed float3");
 
 // Unit cube (positions in [-1, 1]) with per-face normals, as an indexed triangle list.
 void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices);
 
-struct EyeView {
+class EyeView {
+public:
     // Projection uses [0, 1] clip depth and +Y up in clip space (WebGPU conventions).
-    Mat4 viewProjection;
-    uint32_t viewportX, viewportY, viewportWidth, viewportHeight;
+    Mat4 viewProjection = Mat4::Identity();
+    uint32_t viewportX = 0;
+    uint32_t viewportY = 0;
+    uint32_t viewportWidth = 0;
+    uint32_t viewportHeight = 0;
 };
+using EyeViews = std::array<EyeView, 2>;
 
 // Both eyes side by side in one image of (2 * eyeWidth) x eyeHeight.
-void BuildEyeViews(const XrView (&views)[2], uint32_t eyeWidth, uint32_t eyeHeight,
-                   EyeView (&eyes)[2]);
+EyeViews BuildEyeViews(const std::array<XrView, 2>& views, uint32_t eyeWidth, uint32_t eyeHeight);
 
 // What the app knows this frame, all in world space (a fixed LOCAL reference space). BuildScene
 // turns it into draws in the container's space.
-struct ScenePlane {
-    XrVector3f corners[4];  // In order around the rectangle.
+class ScenePlane {
+public:
+    std::array<XrVector3f, 4> corners{};  // In order around the rectangle.
 };
 
-struct SceneRay {
+class SceneRay {
+public:
     bool visible = false;
     XrVector3f origin{};
     XrVector3f end{};  // The hit point, or a fixed length along the ray.
@@ -65,16 +79,18 @@ struct SceneRay {
     bool pinching = false;
 };
 
-struct SceneCube {
-    XrVector3f base;  // Where it rests on the plane: the bottom center of its box.
-    float spawnSeconds;
+class SceneCube {
+public:
+    XrVector3f base{};  // Where it rests on the plane: the bottom center of its box.
+    float spawnSeconds = 0.0f;
 };
 
-struct SceneInput {
+class SceneInput {
+public:
     float timeSeconds = 0.0f;
     Mat4 worldToContainer = Mat4::Identity();
     std::vector<ScenePlane> planes;
-    SceneRay rays[2];
+    std::array<SceneRay, 2> rays{};
     std::vector<SceneCube> cubes;
 };
 
@@ -83,13 +99,18 @@ constexpr uint32_t kMaxDraws = 48;
 // Capacity of each target's line vertex buffer.
 constexpr uint32_t kMaxLineVertices = 4096;
 
-struct Draw {
-    enum class Mesh { Cube, Lines } mesh;
-    Mat4 model;     // Object to container space.
-    float tint[4];  // rgb multiplies the colour; w selects the cube palette (0 cool, 1 white).
+class Draw {
+public:
+    enum class Mesh { Cube, Lines };
+
+    Mesh mesh = Mesh::Cube;
+    Mat4 model = Mat4::Identity();  // Object to container space.
+    // rgb multiplies the colour; w selects the cube palette (0 cool, 1 white).
+    std::array<float, 4> tint{1.0f, 1.0f, 1.0f, 0.0f};
 };
 
-struct SceneDraws {
+class SceneDraws {
+public:
     std::vector<Draw> draws;   // At most kMaxDraws.
     std::vector<Vertex> lines; // Line list in world space, drawn by the Lines draw.
 };
@@ -105,4 +126,4 @@ inline uint32_t UniformOffset(uint32_t eye, uint32_t draw) {
 }
 
 // Fills `out` (kUniformBufferSize bytes) with the uniforms of every draw for both eyes.
-void PackUniforms(const EyeView (&eyes)[2], const SceneDraws& draws, uint8_t* out);
+void PackUniforms(const EyeViews& eyes, const SceneDraws& draws, std::span<uint8_t> out);

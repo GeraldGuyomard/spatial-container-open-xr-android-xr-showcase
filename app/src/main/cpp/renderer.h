@@ -37,6 +37,7 @@
 #include <webgpu/webgpu_cpp.h>
 
 #include <cstdint>
+#include <array>
 #include <memory>
 
 #include "handle_ptr.h"
@@ -67,7 +68,7 @@ private:
     // (Re)creates the pipelines when a surface reports another format.
     void EnsurePipelines(wgpu::TextureFormat format);
 
-    JavaVM* vm_;
+    JavaVM* vm_ = nullptr;
     PFN_xrCreateSwapchainAndroidSurfaceKHR xrCreateSwapchainAndroidSurfaceKHR_ = nullptr;
 
     // Members are destroyed in reverse order: the Dawn objects (last created first), then EGL.
@@ -108,8 +109,8 @@ public:
 
     // Renders the draw list and fills each view's subImage. Returns false if nothing should be
     // submitted this frame.
-    bool Render(const EyeView (&eyes)[2], const SceneDraws& scene,
-                XrCompositionLayerProjectionView (&views)[2]);
+    bool Render(const EyeViews& eyes, const SceneDraws& scene,
+                std::array<XrCompositionLayerProjectionView, 2>& views);
 
 private:
     bool ConfigureSurface(ANativeWindowPtr window, uint32_t width, uint32_t height);
