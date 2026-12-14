@@ -29,8 +29,10 @@ namespace
 
 // Discovery runs on the runtime's recommendation, and at least this often.
 constexpr XrTime kRediscoverNs = 3'000'000'000LL;
-// A plane counts as horizontal and facing up when its normal is within ~25 degrees of +Y.
+// A plane counts as horizontal and facing up when its normal is within ~25 degrees of +Y, and as
+// vertical when its normal is within ~17 degrees of the horizontal.
 constexpr float kMinUpDot = 0.9f;
+constexpr float kMaxVerticalUpDot = 0.3f;
 
 constexpr std::array<XrSpatialComponentTypeEXT, 2> kComponents{
         XR_SPATIAL_COMPONENT_TYPE_BOUNDED_2D_EXT,
@@ -292,32 +294,25 @@ void PlaneTracker::_readPlanes(XrSpatialSnapshotEXT snapshot)
     const XrVector3f up = {0.0f, 1.0f, 0.0f};  // The LOCAL world space is gravity-aligned.
     for (uint32_t i = 0; i < count; ++i)
     {
-        if (states[i] != XR_SPATIAL_ENTITY_TRACKING_STATE_TRACKING_EXT ||
-            alignments[i] != XR_SPATIAL_PLANE_ALIGNMENT_HORIZONTAL_UPWARD_EXT)
-        {
-            continue;
-        }
-        // The rectangle spans two local axes of its center pose; the third is the normal. Take
-        // the axis closest to up as the normal rather than assuming which one the runtime uses.
+        if (states[i] != XR_SPATIAL_ENTITY_TRACKING_STATE_TRACKING_EXT) continue;
+        // The rectangle spans the X (width) and Y (height) axes of its center pose; Z is the
+        // normal.
         const Mat4 pose = Mat4::fromPose(bounds[i].center);
-        int normalAxis = 0;
-        for (int axis = 1; axis < 3; ++axis)
+        XrVector3f normal = pose.axis(2);
+        Plane::Orientation orientation = Plane::Orientation::Horizontal;
+        if (alignments[i] == XR_SPATIAL_PLANE_ALIGNMENT_HORIZONTAL_UPWARD_EXT)
         {
-            if (std::fabs(dot(pose.axis(axis), up)) > std::fabs(dot(pose.axis(normalAxis), up)))
-            {
-                normalAxis = axis;
-            }
+            if (dot(normal, up) < 0.0f) normal = normal * -1.0f;
+            if (dot(normal, up) < kMinUpDot) continue;
         }
-        XrVector3f normal = pose.axis(normalAxis);
-        if (dot(normal, up) < 0.0f) normal = normal * -1.0f;
-        if (dot(normal, up) < kMinUpDot) continue;
-        const int axisU = normalAxis == 0 ? 1 : 0;
-        const int axisV = normalAxis == 2 ? 1 : 2;
-        if (!_loggedAxes)
+        else if (alignments[i] == XR_SPATIAL_PLANE_ALIGNMENT_VERTICAL_EXT)
         {
-            LOGI("Plane rectangles span local axes %d and %d; local axis %d is the normal", axisU,
-                 axisV, normalAxis);
-            _loggedAxes = true;
+            if (std::fabs(dot(normal, up)) > kMaxVerticalUpDot) continue;
+            orientation = Plane::Orientation::Vertical;
+        }
+        else
+        {
+            continue;  // Ceilings and arbitrary slopes.
         }
         // Without the filter, a subsumed plane repeats the data of the plane that subsumes it.
         const auto sameAs = [&](const Plane& other)
@@ -329,17 +324,25 @@ void PlaneTracker::_readPlanes(XrSpatialSnapshotEXT snapshot)
         if (std::any_of(planes.begin(), planes.end(), sameAs)) continue;
 
         Plane plane{};
+        plane.orientation = orientation;
         plane.center = pose.position();
         plane.normal = normal;
-        plane.axisU = pose.axis(axisU);
-        plane.axisV = pose.axis(axisV);
+        plane.axisU = pose.axis(0);
+        plane.axisV = pose.axis(1);
         plane.halfU = bounds[i].extents.width * 0.5f;
         plane.halfV = bounds[i].extents.height * 0.5f;
         planes.push_back(plane);
     }
     if (planes.size() != _planes.size())
     {
-        LOGI("Horizontal planes: %zu (of %u entities)", planes.size(), count);
+        const auto vertical =
+                std::count_if(planes.begin(), planes.end(),
+                              [](const Plane& plane)
+                              {
+                                  return plane.orientation == Plane::Orientation::Vertical;
+                              });
+        LOGI("Planes: %zu horizontal, %zu vertical (of %u entities)",
+             planes.size() - static_cast<size_t>(vertical), static_cast<size_t>(vertical), count);
     }
     _planes = std::move(planes);
 }
@@ -361,7 +364,7 @@ bool PlaneTracker::raycast(const XrVector3f& origin, const XrVector3f& direction
         {
             continue;
         }
-        *hit = {point, plane.normal, t};
+        *hit = {plane.orientation, point, plane.normal, t};
         found = true;
     }
     return found;

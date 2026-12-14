@@ -45,7 +45,10 @@ object ContainerRenderer {
     }
 
     /** Number of horizontal planes currently detected. */
-    fun planeCount(): Int = nativeGetPlaneCount()
+    fun horizontalPlaneCount(): Int = nativeGetHorizontalPlaneCount()
+
+    /** Number of vertical planes currently detected. */
+    fun verticalPlaneCount(): Int = nativeGetVerticalPlaneCount()
 
     /** Number of cubes placed with a pinch. */
     fun placedCount(): Int = nativeGetPlacedCount()
@@ -58,7 +61,8 @@ object ContainerRenderer {
 
     private external fun nativeStart(activity: Activity)
     private external fun nativeStop()
-    private external fun nativeGetPlaneCount(): Int
+    private external fun nativeGetHorizontalPlaneCount(): Int
+    private external fun nativeGetVerticalPlaneCount(): Int
     private external fun nativeGetPlacedCount(): Int
     private external fun nativeClearPlaced()
 }

@@ -101,10 +101,19 @@ Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeStop(JNIEnv*, j
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetPlaneCount(JNIEnv*, jobject)
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetHorizontalPlaneCount(JNIEnv*,
+                                                                                         jobject)
 {
     std::lock_guard<std::mutex> lock(gAppMutex);
-    return gApp != nullptr ? gApp->planeCount() : 0;
+    return gApp != nullptr ? gApp->horizontalPlaneCount() : 0;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetVerticalPlaneCount(JNIEnv*,
+                                                                                       jobject)
+{
+    std::lock_guard<std::mutex> lock(gAppMutex);
+    return gApp != nullptr ? gApp->verticalPlaneCount() : 0;
 }
 
 extern "C" JNIEXPORT jint JNICALL

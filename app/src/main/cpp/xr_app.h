@@ -56,7 +56,8 @@ public:
 
     // Thread-safe: called from the UI thread.
     void requestClear() { _clearRequested = true; }
-    int planeCount() const { return _planeCount; }
+    int horizontalPlaneCount() const { return _horizontalPlaneCount; }
+    int verticalPlaneCount() const { return _verticalPlaneCount; }
     int placedCount() const { return _placedCount; }
 
 private:
@@ -104,7 +105,8 @@ private:
     JavaVM* _vm = nullptr;
     jobject _activity = nullptr;  // Global ref owned by the caller.
     std::atomic<bool> _clearRequested{false};
-    std::atomic<int> _planeCount{0};
+    std::atomic<int> _horizontalPlaneCount{0};
+    std::atomic<int> _verticalPlaneCount{0};
     std::atomic<int> _placedCount{0};
 
     XrSystemId _systemId = XR_NULL_SYSTEM_ID;

@@ -70,6 +70,7 @@ class ScenePlane
 {
 public:
     std::array<XrVector3f, 4> corners{};  // In order around the rectangle.
+    bool vertical = false;                // Drawn in its own colour.
 };
 
 class SceneRay

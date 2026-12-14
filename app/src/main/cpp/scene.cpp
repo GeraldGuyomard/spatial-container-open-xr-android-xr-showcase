@@ -87,6 +87,7 @@ constexpr int kRingSegments = 16;
 
 using Color = std::array<float, 3>;
 constexpr Color kPlaneColor{0.30f, 0.80f, 0.95f};
+constexpr Color kVerticalPlaneColor{0.90f, 0.35f, 0.85f};
 constexpr Color kBoxColor{0.30f, 0.90f, 1.00f};
 constexpr Color kRayHitColor{1.00f, 1.00f, 1.00f};
 constexpr Color kRayMissColor{0.45f, 0.45f, 0.50f};
@@ -153,7 +154,7 @@ void buildScene(const SceneInput& in, SceneDraws* out)
         for (size_t i = 0; i < plane.corners.size(); ++i)
         {
             addLine(&lines, plane.corners[i], plane.corners[(i + 1) % plane.corners.size()],
-                    kPlaneColor);
+                    plane.vertical ? kVerticalPlaneColor : kPlaneColor);
         }
     }
     for (const SceneRay& ray : in.rays)

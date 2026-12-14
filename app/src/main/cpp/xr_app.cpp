@@ -579,7 +579,16 @@ void XrApp::_updateInteraction(XrTime time)
         _placed.clear();
     }
     if (_planeTracker != nullptr) _planeTracker->update(_worldSpace.get(), time);
-    _planeCount = _planeTracker != nullptr ? static_cast<int>(_planeTracker->planes().size()) : 0;
+    _horizontalPlaneCount = 0;
+    _verticalPlaneCount = 0;
+    if (_planeTracker != nullptr)
+    {
+        for (const Plane& plane : _planeTracker->planes())
+        {
+            ++(plane.orientation == Plane::Orientation::Vertical ? _verticalPlaneCount
+                                                                 : _horizontalPlaneCount);
+        }
+    }
 
     if (_handInput != nullptr)
     {
@@ -593,7 +602,9 @@ void XrApp::_updateInteraction(XrTime time)
         const HandState& hand = _handInput->hand(index);
         if (!hand.aimValid) continue;
         _hitValid[index] = _planeTracker->raycast(hand.rayOrigin, hand.rayDirection, &_hits[index]);
-        if (hand.pinchStarted && _hitValid[index])
+        // Cubes rest on horizontal planes; the ray still stops on walls.
+        if (hand.pinchStarted && _hitValid[index] &&
+            _hits[index].orientation == Plane::Orientation::Horizontal)
         {
             if (_placed.size() >= kMaxPlaced) _placed.erase(_placed.begin());  // Oldest first.
             _placed.push_back({_hits[index].point, time});
@@ -603,7 +614,7 @@ void XrApp::_updateInteraction(XrTime time)
         }
         else if (hand.pinchStarted)
         {
-            LOGI("Pinch with the %s hand, not on a plane", handName(index));
+            LOGI("Pinch with the %s hand, not on a horizontal plane", handName(index));
         }
     }
     _placedCount = static_cast<int>(_placed.size());
@@ -651,7 +662,8 @@ SceneInput XrApp::_buildSceneInput(float timeSeconds) const
         {
             const XrVector3f u = plane.axisU * plane.halfU, v = plane.axisV * plane.halfV;
             input.planes.push_back({{plane.center - u - v, plane.center + u - v,
-                                     plane.center + u + v, plane.center - u + v}});
+                                     plane.center + u + v, plane.center - u + v},
+                                    plane.orientation == Plane::Orientation::Vertical});
         }
     }
     if (_handInput != nullptr)

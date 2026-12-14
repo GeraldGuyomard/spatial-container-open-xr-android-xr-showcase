@@ -116,12 +116,14 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun ControlPanel(permissions: Permissions?) {
-    var planes by remember { mutableIntStateOf(0) }
+    var horizontalPlanes by remember { mutableIntStateOf(0) }
+    var verticalPlanes by remember { mutableIntStateOf(0) }
     var placed by remember { mutableIntStateOf(0) }
     // The counts are owned by the native container; poll them.
     LaunchedEffect(Unit) {
         while (true) {
-            planes = ContainerRenderer.planeCount()
+            horizontalPlanes = ContainerRenderer.horizontalPlaneCount()
+            verticalPlanes = ContainerRenderer.verticalPlaneCount()
             placed = ContainerRenderer.placedCount()
             delay(200)
         }
@@ -135,10 +137,11 @@ private fun ControlPanel(permissions: Permissions?) {
             when {
                 permissions == null -> Text("Waiting for the hand tracking and scene permissions…")
                 else -> {
-                    Text("Look around to find tables and floors, then point and pinch to place a cube.")
+                    Text("Look around to find floors, tables and walls, then point at a table or the floor and pinch to place a cube.")
                     if (!permissions.planes) Text("Scene permission denied: planes are off.")
                     if (!permissions.hands) Text("Hand tracking permission denied: pinch is off.")
-                    Text("Horizontal planes: $planes · Placed: $placed")
+                    Text("Planes: $horizontalPlanes horizontal (cyan) · $verticalPlanes vertical (magenta)")
+                    Text("Placed: $placed")
                     Button(onClick = { ContainerRenderer.clearPlaced() }, enabled = placed > 0) {
                         Text("Clear")
                     }

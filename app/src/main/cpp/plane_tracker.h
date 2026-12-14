@@ -16,7 +16,8 @@
 
 #pragma once
 
-// Horizontal plane detection with XR_EXT_spatial_entity + XR_EXT_spatial_plane_tracking.
+// Horizontal and vertical plane detection with XR_EXT_spatial_entity +
+// XR_EXT_spatial_plane_tracking.
 //
 // A spatial context with the plane-tracking capability is created asynchronously (XR_EXT_future).
 // Whenever the runtime recommends it (XR_TYPE_EVENT_DATA_SPATIAL_DISCOVERY_RECOMMENDED_EXT), and
@@ -37,12 +38,19 @@ inline constexpr std::array<const char*, 3> kPlaneTrackingExtensions{
         XR_EXT_SPATIAL_PLANE_TRACKING_EXTENSION_NAME,
 };
 
-// A horizontal rectangle in world space.
+// A horizontal or vertical rectangle in world space.
 class Plane
 {
 public:
+    enum class Orientation
+    {
+        Horizontal,  // Facing up: floors, tables.
+        Vertical,    // Walls, doors, cupboard fronts.
+    };
+
+    Orientation orientation = Orientation::Horizontal;
     XrVector3f center{};
-    XrVector3f normal{};  // Unit, pointing up.
+    XrVector3f normal{};  // Unit; pointing up for a horizontal plane.
     // Unit vectors along the rectangle's sides, and the half lengths along them.
     XrVector3f axisU{};
     XrVector3f axisV{};
@@ -53,6 +61,7 @@ public:
 class PlaneHit
 {
 public:
+    Plane::Orientation orientation = Plane::Orientation::Horizontal;
     XrVector3f point{};
     XrVector3f normal{};
     float distance = 0.0f;  // Along the ray, in meters.
@@ -98,7 +107,6 @@ private:
     bool _discoveryWanted = true;  // A first discovery as soon as the context exists.
     XrTime _lastDiscoveryTime = 0;
     std::vector<Plane> _planes;
-    bool _loggedAxes = false;
     // Discovery chains XrSpatialDiscoveryUniqueEntitiesFilterANDROID.
     bool _uniqueEntities = false;
 
