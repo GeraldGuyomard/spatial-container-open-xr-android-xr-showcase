@@ -90,6 +90,7 @@ void HandInput::update(XrSpace worldSpace, XrTime time, const std::array<XrSpace
         }
 
         hand.jointsValid = false;
+        hand.palmValid = false;
         if (_trackers[index] != nullptr)
         {
             std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT> joints{};
@@ -110,6 +111,14 @@ void HandInput::update(XrSpace worldSpace, XrTime time, const std::array<XrSpace
                 hand.thumbTip = thumb.pose.position;
                 hand.indexTip = indexTip.pose.position;
                 hand.jointsValid = true;
+            }
+            const XrHandJointLocationEXT& palm = joints[XR_HAND_JOINT_PALM_EXT];
+            if (locations.isActive == XR_TRUE && (palm.locationFlags & kPoseValid) == kPoseValid)
+            {
+                // A joint's +Y points out of the back of the hand.
+                hand.palmCenter = palm.pose.position;
+                hand.palmNormal = normalize(Mat4::fromPose(palm.pose).axis(1) * -1.0f);
+                hand.palmValid = true;
             }
         }
 

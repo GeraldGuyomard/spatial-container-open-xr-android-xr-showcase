@@ -45,6 +45,11 @@ namespace
 constexpr XrExtent3Df kSuggestedBounds = {8.0f, 3.0f, 8.0f};
 // Length of the ray when it hits nothing.
 constexpr float kRayLength = 2.0f;
+// The exit button: its half size, how far it floats off the left palm, and how directly the palm
+// must face the head (cosine) for it to show.
+constexpr float kExitHalf = 0.035f;
+constexpr float kExitOffset = 0.07f;
+constexpr float kExitMinFacing = 0.5f;
 
 template <typename T>
 bool loadFunction(XrInstance instance, const char* name, T* function)
@@ -383,7 +388,24 @@ bool XrApp::_createWorldSpace()
     XrSpace space = XR_NULL_HANDLE;
     XR_CHECK(xrCreateReferenceSpace(_session.get(), &createInfo, &space));
     _worldSpace = XrSpacePtr(space);
+
+    createInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    space = XR_NULL_HANDLE;
+    XR_CHECK(xrCreateReferenceSpace(_session.get(), &createInfo, &space));
+    _viewSpace = XrSpacePtr(space);
     return true;
+}
+
+void XrApp::_requestBoundsMode(XrSpatialContainerBoundsModeEXT mode)
+{
+    if (_container == nullptr) return;
+    LOGI("Requesting %s mode",
+         mode == XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT ? "bounded" : "immersive");
+    XrSpatialContainerBoundsModeRequestInfoEXT modeInfo{
+            XR_TYPE_SPATIAL_CONTAINER_BOUNDS_MODE_REQUEST_INFO_EXT};
+    modeInfo.boundsMode = mode;
+    const XrResult result = _xrRequestSpatialContainerBoundsModeEXT(_container.get(), &modeInfo);
+    if (XR_FAILED(result)) LOGE("xrRequestSpatialContainerBoundsModeEXT failed: %d", result);
 }
 
 bool XrApp::_createContainer()
@@ -578,6 +600,10 @@ void XrApp::_updateInteraction(XrTime time)
         LOGI("Clear requested from the Compose panel: removing %zu cubes", _placed.size());
         _placed.clear();
     }
+    if (_immersiveRequested.exchange(false))
+    {
+        _requestBoundsMode(XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT);
+    }
     if (_planeTracker != nullptr) _planeTracker->update(_worldSpace.get(), time);
     _horizontalPlaneCount = 0;
     _verticalPlaneCount = 0;
@@ -595,6 +621,8 @@ void XrApp::_updateInteraction(XrTime time)
         const std::array<XrSpace, 2> aimSpaces{_aimSpaces[0].get(), _aimSpaces[1].get()};
         _handInput->update(_worldSpace.get(), time, aimSpaces);
     }
+    const bool exitPressed = _updateExitButton(time);
+    if (exitPressed) _requestBoundsMode(XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT);
     for (int index = 0; index < 2; ++index)
     {
         _hitValid[index] = false;
@@ -602,6 +630,15 @@ void XrApp::_updateInteraction(XrTime time)
         const HandState& hand = _handInput->hand(index);
         if (!hand.aimValid) continue;
         _hitValid[index] = _planeTracker->raycast(hand.rayOrigin, hand.rayDirection, &_hits[index]);
+        // The exit button is in front of any plane behind it, and takes the right hand's pinch.
+        if (index == 1 && _exitButton.hovered &&
+            (!_hitValid[index] || _exitButton.distance < _hits[index].distance))
+        {
+            _hitValid[index] = true;
+            _hits[index] = {Plane::Orientation::Vertical, _exitButton.hitPoint, _exitButton.normal,
+                            _exitButton.distance};
+            continue;
+        }
         // Cubes rest on horizontal planes; the ray still stops on walls.
         if (hand.pinchStarted && _hitValid[index] &&
             _hits[index].orientation == Plane::Orientation::Horizontal)
@@ -618,6 +655,58 @@ void XrApp::_updateInteraction(XrTime time)
         }
     }
     _placedCount = static_cast<int>(_placed.size());
+}
+
+bool XrApp::_updateExitButton(XrTime time)
+{
+    _exitButton.visible = false;
+    _exitButton.hovered = false;
+    if (_boundsMode != XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT || _handInput == nullptr)
+    {
+        return false;
+    }
+    const HandState& left = _handInput->hand(0);
+    if (!left.palmValid) return false;
+
+    XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
+    if (XR_FAILED(xrLocateSpace(_viewSpace.get(), _worldSpace.get(), time, &head)) ||
+        (head.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) == 0)
+    {
+        return false;
+    }
+    // Shown only while the left palm faces the head, like a wrist menu.
+    const XrVector3f toHead = normalize(head.pose.position - left.palmCenter);
+    if (dot(left.palmNormal, toHead) < kExitMinFacing) return false;
+
+    ExitButton& button = _exitButton;
+    button.visible = true;
+    button.center = left.palmCenter + left.palmNormal * kExitOffset;
+    button.normal = normalize(head.pose.position - button.center);
+    button.right = normalize(cross(XrVector3f{0.0f, 1.0f, 0.0f}, button.normal));
+    button.up = cross(button.normal, button.right);
+
+    const HandState& right = _handInput->hand(1);
+    if (!right.aimValid) return false;
+    const float facing = dot(right.rayDirection, button.normal);
+    if (facing >= 0.0f) return false;  // The ray must come toward the front of the button.
+    const float t = dot(button.center - right.rayOrigin, button.normal) / facing;
+    if (t <= 0.0f) return false;
+    const XrVector3f point = right.rayOrigin + right.rayDirection * t;
+    const XrVector3f local = point - button.center;
+    if (std::fabs(dot(local, button.right)) > kExitHalf ||
+        std::fabs(dot(local, button.up)) > kExitHalf)
+    {
+        return false;
+    }
+    button.hovered = true;
+    button.distance = t;
+    button.hitPoint = point;
+    if (right.pinchStarted)
+    {
+        LOGI("Exit button pinched: leaving immersive mode");
+        return true;
+    }
+    return false;
 }
 
 void XrApp::_updateRenderingState()
@@ -684,6 +773,13 @@ SceneInput XrApp::_buildSceneInput(float timeSeconds) const
     }
     for (const PlacedCube& cube : _placed)
         input.cubes.push_back({cube.base, _seconds(cube.placedAt)});
+    if (_exitButton.visible)
+    {
+        const XrVector3f r = _exitButton.right * kExitHalf, u = _exitButton.up * kExitHalf;
+        const XrVector3f c = _exitButton.center;
+        input.exitButton = {
+                true, _exitButton.hovered, {c - r - u, c + r - u, c + r + u, c - r + u}};
+    }
     return input;
 }
 

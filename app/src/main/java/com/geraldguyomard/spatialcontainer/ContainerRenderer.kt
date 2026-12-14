@@ -53,6 +53,15 @@ object ContainerRenderer {
     /** Number of cubes placed with a pinch. */
     fun placedCount(): Int = nativeGetPlacedCount()
 
+    /**
+     * Switches the container to immersive mode: no bounds, no system handle, no Compose panels.
+     * Leave it with the red button above the left palm (pinch it with the right hand).
+     */
+    fun requestImmersive() {
+        Log.i(LogTag, "Go immersive button pressed")
+        nativeRequestImmersive()
+    }
+
     /** Removes every placed cube. */
     fun clearPlaced() {
         Log.i(LogTag, "Clear button pressed")
@@ -64,5 +73,6 @@ object ContainerRenderer {
     private external fun nativeGetHorizontalPlaneCount(): Int
     private external fun nativeGetVerticalPlaneCount(): Int
     private external fun nativeGetPlacedCount(): Int
+    private external fun nativeRequestImmersive()
     private external fun nativeClearPlaced()
 }

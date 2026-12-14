@@ -26,6 +26,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
@@ -82,7 +83,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Subspace {
                     SpatialPanel(
-                        SubspaceModifier.width(480.dp).height(400.dp).movable().resizable()
+                        SubspaceModifier.width(480.dp).height(480.dp).movable().resizable()
                     ) {
                         ControlPanel(permissions)
                     }
@@ -142,9 +143,19 @@ private fun ControlPanel(permissions: Permissions?) {
                     if (!permissions.hands) Text("Hand tracking permission denied: pinch is off.")
                     Text("Planes: $horizontalPlanes horizontal (cyan) · $verticalPlanes vertical (magenta)")
                     Text("Placed: $placed")
-                    Button(onClick = { ContainerRenderer.clearPlaced() }, enabled = placed > 0) {
-                        Text("Clear")
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(onClick = { ContainerRenderer.requestImmersive() }) {
+                            Text("Go immersive")
+                        }
+                        Button(onClick = { ContainerRenderer.clearPlaced() }, enabled = placed > 0) {
+                            Text("Clear")
+                        }
                     }
+                    Text(
+                        "To come back from immersive: turn your left palm toward you, point at " +
+                            "the red button above it with your right hand and pinch.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }

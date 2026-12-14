@@ -92,6 +92,8 @@ constexpr Color kBoxColor{0.30f, 0.90f, 1.00f};
 constexpr Color kRayHitColor{1.00f, 1.00f, 1.00f};
 constexpr Color kRayMissColor{0.45f, 0.45f, 0.50f};
 constexpr Color kMarkerColor{1.00f, 0.85f, 0.25f};
+constexpr Color kExitColor{0.95f, 0.25f, 0.25f};
+constexpr Color kExitHoverColor{1.00f, 0.60f, 0.55f};
 
 void addLine(std::vector<Vertex>* lines, const XrVector3f& a, const XrVector3f& b,
              const Color& color)
@@ -162,6 +164,16 @@ void buildScene(const SceneInput& in, SceneDraws* out)
         if (!ray.visible) continue;
         addLine(&lines, ray.origin, ray.end, ray.hit ? kRayHitColor : kRayMissColor);
         if (ray.hit) addHitMarker(&lines, ray.end, ray.hitNormal, ray.pinching);
+    }
+
+    if (in.exitButton.visible)
+    {
+        // A square with a cross: "leave immersive mode".
+        const std::array<XrVector3f, 4>& c = in.exitButton.corners;
+        const Color& color = in.exitButton.hovered ? kExitHoverColor : kExitColor;
+        for (size_t i = 0; i < c.size(); ++i) addLine(&lines, c[i], c[(i + 1) % c.size()], color);
+        addLine(&lines, c[0], c[2], color);
+        addLine(&lines, c[1], c[3], color);
     }
 
     // One draw for every line, already in world space.

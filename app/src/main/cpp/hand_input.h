@@ -37,6 +37,9 @@ public:
     bool jointsValid = false;
     XrVector3f thumbTip{};
     XrVector3f indexTip{};
+    bool palmValid = false;
+    XrVector3f palmCenter{};
+    XrVector3f palmNormal{};  // Unit, pointing out of the palm.
     bool pinching = false;
     bool pinchStarted = false;  // True on the frame the pinch closes.
 };

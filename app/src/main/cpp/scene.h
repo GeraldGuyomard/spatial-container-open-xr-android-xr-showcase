@@ -91,6 +91,15 @@ public:
     float spawnSeconds = 0.0f;
 };
 
+// The button above the left palm that leaves immersive mode.
+class SceneButton
+{
+public:
+    bool visible = false;
+    bool hovered = false;
+    std::array<XrVector3f, 4> corners{};  // In order around the square.
+};
+
 class SceneInput
 {
 public:
@@ -99,6 +108,7 @@ public:
     std::vector<ScenePlane> planes;
     std::array<SceneRay, 2> rays{};
     std::vector<SceneCube> cubes;
+    SceneButton exitButton{};
 };
 
 // Most draws per eye: one for all the lines, the rest for cubes.

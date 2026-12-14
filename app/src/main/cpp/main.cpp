@@ -124,6 +124,13 @@ Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetPlacedCount(
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeRequestImmersive(JNIEnv*, jobject)
+{
+    std::lock_guard<std::mutex> lock(gAppMutex);
+    if (gApp != nullptr) gApp->requestImmersive();
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeClearPlaced(JNIEnv*, jobject)
 {
     std::lock_guard<std::mutex> lock(gAppMutex);

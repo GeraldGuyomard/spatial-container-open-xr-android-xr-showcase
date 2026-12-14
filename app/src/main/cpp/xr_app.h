@@ -56,6 +56,7 @@ public:
 
     // Thread-safe: called from the UI thread.
     void requestClear() { _clearRequested = true; }
+    void requestImmersive() { _immersiveRequested = true; }
     int horizontalPlaneCount() const { return _horizontalPlaneCount; }
     int verticalPlaneCount() const { return _verticalPlaneCount; }
     int placedCount() const { return _placedCount; }
@@ -81,6 +82,10 @@ private:
     bool _createSession();
     void _createActions();
     bool _createWorldSpace();
+    void _requestBoundsMode(XrSpatialContainerBoundsModeEXT mode);
+    // Places the exit button above the left palm while immersive, and checks the right hand's ray
+    // against it. Returns true if the right hand pinched it this frame.
+    bool _updateExitButton(XrTime time);
     bool _createContainer();
     void _destroyContainer();
     void _handleContainerEvent(const XrEventDataBuffer& event);
@@ -102,9 +107,24 @@ private:
     };
     static constexpr size_t kMaxPlaced = 32;
 
+    // The exit button, in world space: a square facing the head.
+    class ExitButton
+    {
+    public:
+        bool visible = false;
+        bool hovered = false;
+        XrVector3f center{};
+        XrVector3f normal{};  // Toward the head.
+        XrVector3f right{};
+        XrVector3f up{};
+        float distance = 0.0f;  // Along the right hand's ray, when hovered.
+        XrVector3f hitPoint{};
+    };
+
     JavaVM* _vm = nullptr;
     jobject _activity = nullptr;  // Global ref owned by the caller.
     std::atomic<bool> _clearRequested{false};
+    std::atomic<bool> _immersiveRequested{false};
     std::atomic<int> _horizontalPlaneCount{0};
     std::atomic<int> _verticalPlaneCount{0};
     std::atomic<int> _placedCount{0};
@@ -134,6 +154,7 @@ private:
     std::vector<PlacedCube> _placed;
     std::array<PlaneHit, 2> _hits{};
     std::array<bool, 2> _hitValid{};
+    ExitButton _exitButton{};
 
     // Actions belong to _actionSet and are destroyed with it.
     XrAction _aimAction = XR_NULL_HANDLE;
@@ -151,6 +172,7 @@ private:
     XrActionSetPtr _actionSet;
     std::array<XrSpacePtr, 2> _aimSpaces;
     XrSpacePtr _worldSpace;
+    XrSpacePtr _viewSpace;  // The head, to turn the exit button toward it.
     std::unique_ptr<PlaneTracker> _planeTracker;
     std::unique_ptr<HandInput> _handInput;
     XrSpatialContainerPtr _container;
