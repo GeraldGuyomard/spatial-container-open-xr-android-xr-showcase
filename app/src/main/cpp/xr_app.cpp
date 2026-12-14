@@ -107,7 +107,8 @@ bool XrApp::initialize()
     if (_hasPlaneTracking)
     {
         _planeTracker = std::make_unique<PlaneTracker>();
-        if (!_planeTracker->initialize(_instance.get(), _systemId, _session.get()))
+        if (!_planeTracker->initialize(_instance.get(), _systemId, _session.get(),
+                                       _hasPlaneSubsumedBy))
         {
             _planeTracker.reset();
         }
@@ -178,6 +179,12 @@ bool XrApp::_createInstance()
     if (_hasPlaneTracking)
     {
         for (const char* name : kPlaneTrackingExtensions) extensions.push_back(name);
+        _hasPlaneSubsumedBy =
+                hasExtension(available, XR_ANDROID_SPATIAL_COMPONENT_SUBSUMED_BY_EXTENSION_NAME);
+        if (_hasPlaneSubsumedBy)
+        {
+            extensions.push_back(XR_ANDROID_SPATIAL_COMPONENT_SUBSUMED_BY_EXTENSION_NAME);
+        }
     }
 
     XrInstanceCreateInfoAndroidKHR androidInfo{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};

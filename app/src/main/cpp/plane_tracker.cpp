@@ -58,13 +58,16 @@ PlaneTracker::~PlaneTracker()
     // _context is destroyed by its deleter.
 }
 
-bool PlaneTracker::initialize(XrInstance instance, XrSystemId systemId, XrSession session)
+bool PlaneTracker::initialize(XrInstance instance, XrSystemId systemId, XrSession session,
+                              bool subsumedByEnabled)
 {
     _instance = instance;
     _session = session;
     if (!load(instance, "xrPollFutureEXT", &_xrPollFutureEXT) ||
         !load(instance, "xrCancelFutureEXT", &_xrCancelFutureEXT) ||
         !load(instance, "xrEnumerateSpatialCapabilitiesEXT", &_xrEnumerateSpatialCapabilitiesEXT) ||
+        !load(instance, "xrEnumerateSpatialCapabilityComponentTypesEXT",
+              &_xrEnumerateSpatialCapabilityComponentTypesEXT) ||
         !load(instance, "xrCreateSpatialContextAsyncEXT", &_xrCreateSpatialContextAsyncEXT) ||
         !load(instance, "xrCreateSpatialContextCompleteEXT", &_xrCreateSpatialContextCompleteEXT) ||
         !load(instance, "xrDestroySpatialContextEXT", &_xrDestroySpatialContextEXT) ||
@@ -95,11 +98,34 @@ bool PlaneTracker::initialize(XrInstance instance, XrSystemId systemId, XrSessio
         return false;
     }
 
+    // When the runtime finds that two planes are the same surface, it keeps both entities and
+    // marks one as subsumed by the other, with identical pose and extents: drawn, they stack up
+    // exactly. With XR_ANDROID_spatial_component_subsumed_by, enable that component and let
+    // discovery leave the subsumed planes out.
+    std::vector<XrSpatialComponentTypeEXT> components(kComponents.begin(), kComponents.end());
+    if (subsumedByEnabled)
+    {
+        XrSpatialCapabilityComponentTypesEXT supported{
+                XR_TYPE_SPATIAL_CAPABILITY_COMPONENT_TYPES_EXT};
+        _xrEnumerateSpatialCapabilityComponentTypesEXT(
+                instance, systemId, XR_SPATIAL_CAPABILITY_PLANE_TRACKING_EXT, &supported);
+        std::vector<XrSpatialComponentTypeEXT> types(supported.componentTypeCountOutput);
+        supported.componentTypeCapacityInput = static_cast<uint32_t>(types.size());
+        supported.componentTypes = types.data();
+        _xrEnumerateSpatialCapabilityComponentTypesEXT(
+                instance, systemId, XR_SPATIAL_CAPABILITY_PLANE_TRACKING_EXT, &supported);
+        _uniqueEntities = std::find(types.begin(), types.end(),
+                                    XR_SPATIAL_COMPONENT_TYPE_SUBSUMED_BY_ANDROID) != types.end();
+        if (_uniqueEntities) components.push_back(XR_SPATIAL_COMPONENT_TYPE_SUBSUMED_BY_ANDROID);
+    }
+    LOGI("Merged planes: %s",
+         _uniqueEntities ? "left out by discovery (subsumed_by)" : "dropped as exact duplicates");
+
     XrSpatialCapabilityConfigurationPlaneTrackingEXT planeConfig{
             XR_TYPE_SPATIAL_CAPABILITY_CONFIGURATION_PLANE_TRACKING_EXT};
     planeConfig.capability = XR_SPATIAL_CAPABILITY_PLANE_TRACKING_EXT;
-    planeConfig.enabledComponentCount = static_cast<uint32_t>(kComponents.size());
-    planeConfig.enabledComponents = kComponents.data();
+    planeConfig.enabledComponentCount = static_cast<uint32_t>(components.size());
+    planeConfig.enabledComponents = components.data();
     const std::array<const XrSpatialCapabilityConfigurationBaseHeaderEXT*, 1> configs{
             reinterpret_cast<const XrSpatialCapabilityConfigurationBaseHeaderEXT*>(&planeConfig)};
     XrSpatialContextCreateInfoEXT createInfo{XR_TYPE_SPATIAL_CONTEXT_CREATE_INFO_EXT};
@@ -181,6 +207,10 @@ void PlaneTracker::_startDiscovery()
             XR_TYPE_SPATIAL_DISCOVERY_SNAPSHOT_CREATE_INFO_EXT};
     createInfo.componentTypeCount = static_cast<uint32_t>(kComponents.size());
     createInfo.componentTypes = kComponents.data();
+    // Only planes not merged into another. The component list must not name SUBSUMED_BY then.
+    XrSpatialDiscoveryUniqueEntitiesFilterANDROID uniqueFilter{
+            XR_TYPE_SPATIAL_DISCOVERY_UNIQUE_ENTITIES_FILTER_ANDROID};
+    if (_uniqueEntities) createInfo.next = &uniqueFilter;
     const XrResult result = _xrCreateSpatialDiscoverySnapshotAsyncEXT(_context.get(), &createInfo,
                                                                       &_discoveryFuture);
     if (XR_FAILED(result))
@@ -289,6 +319,15 @@ void PlaneTracker::_readPlanes(XrSpatialSnapshotEXT snapshot)
                  axisV, normalAxis);
             _loggedAxes = true;
         }
+        // Without the filter, a subsumed plane repeats the data of the plane that subsumes it.
+        const auto sameAs = [&](const Plane& other)
+        {
+            return length(other.center - pose.position()) < 1e-3f &&
+                   std::fabs(other.halfU - bounds[i].extents.width * 0.5f) < 1e-3f &&
+                   std::fabs(other.halfV - bounds[i].extents.height * 0.5f) < 1e-3f;
+        };
+        if (std::any_of(planes.begin(), planes.end(), sameAs)) continue;
+
         Plane plane{};
         plane.center = pose.position();
         plane.normal = normal;

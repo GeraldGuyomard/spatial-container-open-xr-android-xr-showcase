@@ -116,6 +116,7 @@ private:
     bool _hasHandInteraction = false;
     bool _hasHandTracking = false;
     bool _hasPlaneTracking = false;
+    bool _hasPlaneSubsumedBy = false;  // XR_ANDROID_spatial_component_subsumed_by.
     XrTime _startTime = 0;
 
     // Container state, from the runtime's events.

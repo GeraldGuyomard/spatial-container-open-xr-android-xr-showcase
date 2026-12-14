@@ -67,8 +67,10 @@ public:
     PlaneTracker& operator=(const PlaneTracker&) = delete;
 
     // Loads the functions and starts creating the spatial context. Returns false (and logs why)
-    // if the system can't track planes.
-    bool initialize(XrInstance instance, XrSystemId systemId, XrSession session);
+    // if the system can't track planes. With `subsumedByEnabled` (XrApp enabled
+    // XR_ANDROID_spatial_component_subsumed_by), discovery leaves out planes merged into another.
+    bool initialize(XrInstance instance, XrSystemId systemId, XrSession session,
+                    bool subsumedByEnabled);
 
     // Routes XR_TYPE_EVENT_DATA_SPATIAL_DISCOVERY_RECOMMENDED_EXT.
     void onDiscoveryRecommended(XrSpatialContextEXT context);
@@ -97,10 +99,14 @@ private:
     XrTime _lastDiscoveryTime = 0;
     std::vector<Plane> _planes;
     bool _loggedAxes = false;
+    // Discovery chains XrSpatialDiscoveryUniqueEntitiesFilterANDROID.
+    bool _uniqueEntities = false;
 
     PFN_xrPollFutureEXT _xrPollFutureEXT = nullptr;
     PFN_xrCancelFutureEXT _xrCancelFutureEXT = nullptr;
     PFN_xrEnumerateSpatialCapabilitiesEXT _xrEnumerateSpatialCapabilitiesEXT = nullptr;
+    PFN_xrEnumerateSpatialCapabilityComponentTypesEXT
+            _xrEnumerateSpatialCapabilityComponentTypesEXT = nullptr;
     PFN_xrCreateSpatialContextAsyncEXT _xrCreateSpatialContextAsyncEXT = nullptr;
     PFN_xrCreateSpatialContextCompleteEXT _xrCreateSpatialContextCompleteEXT = nullptr;
     PFN_xrDestroySpatialContextEXT _xrDestroySpatialContextEXT = nullptr;
