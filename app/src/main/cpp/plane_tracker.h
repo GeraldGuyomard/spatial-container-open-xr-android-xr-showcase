@@ -68,46 +68,46 @@ public:
 
     // Loads the functions and starts creating the spatial context. Returns false (and logs why)
     // if the system can't track planes.
-    bool Initialize(XrInstance instance, XrSystemId systemId, XrSession session);
+    bool initialize(XrInstance instance, XrSystemId systemId, XrSession session);
 
     // Routes XR_TYPE_EVENT_DATA_SPATIAL_DISCOVERY_RECOMMENDED_EXT.
-    void OnDiscoveryRecommended(XrSpatialContextEXT context);
+    void onDiscoveryRecommended(XrSpatialContextEXT context);
 
     // Advances the pending asynchronous operations; snapshots are taken in `worldSpace` at `time`.
-    void Update(XrSpace worldSpace, XrTime time);
+    void update(XrSpace worldSpace, XrTime time);
 
-    const std::vector<Plane>& planes() const { return planes_; }
+    const std::vector<Plane>& planes() const { return _planes; }
 
     // Nearest hit of the ray on a plane, if any. `direction` must be unit length.
-    bool Raycast(const XrVector3f& origin, const XrVector3f& direction, PlaneHit* hit) const;
+    bool raycast(const XrVector3f& origin, const XrVector3f& direction, PlaneHit* hit) const;
 
 private:
-    bool PollFuture(XrFutureEXT future) const;
-    void CancelFuture(XrFutureEXT* future) const;
-    void StartDiscovery();
-    void CompleteDiscovery(XrSpace worldSpace, XrTime time);
-    void ReadPlanes(XrSpatialSnapshotEXT snapshot);
+    bool pollFuture(XrFutureEXT future) const;
+    void cancelFuture(XrFutureEXT* future) const;
+    void startDiscovery();
+    void completeDiscovery(XrSpace worldSpace, XrTime time);
+    void readPlanes(XrSpatialSnapshotEXT snapshot);
 
-    XrInstance instance_ = XR_NULL_HANDLE;
-    XrSession session_ = XR_NULL_HANDLE;
-    XrFutureEXT contextFuture_ = XR_NULL_FUTURE_EXT;
-    XrFutureEXT discoveryFuture_ = XR_NULL_FUTURE_EXT;
-    XrSpatialContextPtr context_;
-    bool discoveryWanted_ = true;  // A first discovery as soon as the context exists.
-    XrTime lastDiscoveryTime_ = 0;
-    std::vector<Plane> planes_;
-    bool loggedAxes_ = false;
+    XrInstance _instance = XR_NULL_HANDLE;
+    XrSession _session = XR_NULL_HANDLE;
+    XrFutureEXT _contextFuture = XR_NULL_FUTURE_EXT;
+    XrFutureEXT _discoveryFuture = XR_NULL_FUTURE_EXT;
+    XrSpatialContextPtr _context;
+    bool _discoveryWanted = true;  // A first discovery as soon as the context exists.
+    XrTime _lastDiscoveryTime = 0;
+    std::vector<Plane> _planes;
+    bool _loggedAxes = false;
 
-    PFN_xrPollFutureEXT xrPollFutureEXT_ = nullptr;
-    PFN_xrCancelFutureEXT xrCancelFutureEXT_ = nullptr;
-    PFN_xrEnumerateSpatialCapabilitiesEXT xrEnumerateSpatialCapabilitiesEXT_ = nullptr;
-    PFN_xrCreateSpatialContextAsyncEXT xrCreateSpatialContextAsyncEXT_ = nullptr;
-    PFN_xrCreateSpatialContextCompleteEXT xrCreateSpatialContextCompleteEXT_ = nullptr;
-    PFN_xrDestroySpatialContextEXT xrDestroySpatialContextEXT_ = nullptr;
-    PFN_xrCreateSpatialDiscoverySnapshotAsyncEXT xrCreateSpatialDiscoverySnapshotAsyncEXT_ =
+    PFN_xrPollFutureEXT _xrPollFutureEXT = nullptr;
+    PFN_xrCancelFutureEXT _xrCancelFutureEXT = nullptr;
+    PFN_xrEnumerateSpatialCapabilitiesEXT _xrEnumerateSpatialCapabilitiesEXT = nullptr;
+    PFN_xrCreateSpatialContextAsyncEXT _xrCreateSpatialContextAsyncEXT = nullptr;
+    PFN_xrCreateSpatialContextCompleteEXT _xrCreateSpatialContextCompleteEXT = nullptr;
+    PFN_xrDestroySpatialContextEXT _xrDestroySpatialContextEXT = nullptr;
+    PFN_xrCreateSpatialDiscoverySnapshotAsyncEXT _xrCreateSpatialDiscoverySnapshotAsyncEXT =
             nullptr;
-    PFN_xrCreateSpatialDiscoverySnapshotCompleteEXT xrCreateSpatialDiscoverySnapshotCompleteEXT_ =
+    PFN_xrCreateSpatialDiscoverySnapshotCompleteEXT _xrCreateSpatialDiscoverySnapshotCompleteEXT =
             nullptr;
-    PFN_xrQuerySpatialComponentDataEXT xrQuerySpatialComponentDataEXT_ = nullptr;
-    PFN_xrDestroySpatialSnapshotEXT xrDestroySpatialSnapshotEXT_ = nullptr;
+    PFN_xrQuerySpatialComponentDataEXT _xrQuerySpatialComponentDataEXT = nullptr;
+    PFN_xrDestroySpatialSnapshotEXT _xrDestroySpatialSnapshotEXT = nullptr;
 };

@@ -42,10 +42,10 @@ std::mutex gLifecycleMutex;  // Serializes start and stop.
 std::mutex gAppMutex;
 XrApp* gApp = nullptr;  // Guarded by gAppMutex; owned by the render thread.
 
-void RenderLoop()
+void renderLoop()
 {
     XrApp xrApp(gVm, gActivity.get());
-    if (!xrApp.Initialize())
+    if (!xrApp.initialize())
     {
         LOGE("Initialization failed");
         return;
@@ -57,10 +57,10 @@ void RenderLoop()
     bool exitRequested = false;
     while (!gStop && !exitRequested)
     {
-        xrApp.PollEvents(&exitRequested);
-        if (xrApp.IsSessionRunning())
+        xrApp.pollEvents(&exitRequested);
+        if (xrApp.isSessionRunning())
         {
-            xrApp.RenderFrame();
+            xrApp.renderFrame();
         }
         else
         {
@@ -72,7 +72,7 @@ void RenderLoop()
     // xrApp is destroyed here, on the thread that created it.
 }
 
-void StopLoop()
+void stopLoop()
 {
     gStop = true;
     if (gThread.joinable()) gThread.join();
@@ -89,14 +89,14 @@ Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeStart(JNIEnv* e
     env->GetJavaVM(&gVm);
     gActivity = GlobalRefPtr(env->NewGlobalRef(activity), GlobalRefDeleter{gVm});
     gStop = false;
-    gThread = std::thread(RenderLoop);
+    gThread = std::thread(renderLoop);
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeStop(JNIEnv*, jobject)
 {
     std::lock_guard<std::mutex> lock(gLifecycleMutex);
-    StopLoop();
+    stopLoop();
     gActivity.reset();
 }
 
@@ -104,19 +104,19 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetPlaneCount(JNIEnv*, jobject)
 {
     std::lock_guard<std::mutex> lock(gAppMutex);
-    return gApp != nullptr ? gApp->PlaneCount() : 0;
+    return gApp != nullptr ? gApp->planeCount() : 0;
 }
 
 extern "C" JNIEXPORT jint JNICALL
 Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetPlacedCount(JNIEnv*, jobject)
 {
     std::lock_guard<std::mutex> lock(gAppMutex);
-    return gApp != nullptr ? gApp->PlacedCount() : 0;
+    return gApp != nullptr ? gApp->placedCount() : 0;
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeClearPlaced(JNIEnv*, jobject)
 {
     std::lock_guard<std::mutex> lock(gAppMutex);
-    if (gApp != nullptr) gApp->RequestClear();
+    if (gApp != nullptr) gApp->requestClear();
 }

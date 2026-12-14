@@ -26,7 +26,7 @@ constexpr XrSpaceLocationFlags kPoseValid =
         XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
 
 template <typename T>
-bool Load(XrInstance instance, const char* name, T* function)
+bool load(XrInstance instance, const char* name, T* function)
 {
     if (XR_FAILED(xrGetInstanceProcAddr(instance, name,
                                         reinterpret_cast<PFN_xrVoidFunction*>(function))))
@@ -39,11 +39,11 @@ bool Load(XrInstance instance, const char* name, T* function)
 
 }  // namespace
 
-bool HandInput::Initialize(XrInstance instance, XrSession session)
+bool HandInput::initialize(XrInstance instance, XrSession session)
 {
-    if (!Load(instance, "xrCreateHandTrackerEXT", &xrCreateHandTrackerEXT_) ||
-        !Load(instance, "xrDestroyHandTrackerEXT", &xrDestroyHandTrackerEXT_) ||
-        !Load(instance, "xrLocateHandJointsEXT", &xrLocateHandJointsEXT_))
+    if (!load(instance, "xrCreateHandTrackerEXT", &_xrCreateHandTrackerEXT) ||
+        !load(instance, "xrDestroyHandTrackerEXT", &_xrDestroyHandTrackerEXT) ||
+        !load(instance, "xrLocateHandJointsEXT", &_xrLocateHandJointsEXT))
     {
         return false;
     }
@@ -53,25 +53,25 @@ bool HandInput::Initialize(XrInstance instance, XrSession session)
         createInfo.hand = index == 0 ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT;
         createInfo.handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT;
         XrHandTrackerEXT tracker = XR_NULL_HANDLE;
-        const XrResult result = xrCreateHandTrackerEXT_(session, &createInfo, &tracker);
+        const XrResult result = _xrCreateHandTrackerEXT(session, &createInfo, &tracker);
         if (XR_FAILED(result))
         {
             // Typically XR_ERROR_PERMISSION_INSUFFICIENT without HAND_TRACKING.
             LOGE("xrCreateHandTrackerEXT failed: %d: pinch is off", result);
             return false;
         }
-        trackers_[index] =
-                XrHandTrackerPtr(tracker, XrHandTrackerDeleter{xrDestroyHandTrackerEXT_});
+        _trackers[index] =
+                XrHandTrackerPtr(tracker, XrHandTrackerDeleter{_xrDestroyHandTrackerEXT});
     }
     LOGI("Hand trackers created");
     return true;
 }
 
-void HandInput::Update(XrSpace worldSpace, XrTime time, const std::array<XrSpace, 2>& aimSpaces)
+void HandInput::update(XrSpace worldSpace, XrTime time, const std::array<XrSpace, 2>& aimSpaces)
 {
     for (int index = 0; index < 2; ++index)
     {
-        HandState& hand = hands_[index];
+        HandState& hand = _hands[index];
         const bool wasPinching = hand.pinching;
 
         hand.aimValid = false;
@@ -82,15 +82,15 @@ void HandInput::Update(XrSpace worldSpace, XrTime time, const std::array<XrSpace
                 (location.locationFlags & kPoseValid) == kPoseValid)
             {
                 // The aim pose points along its -Z axis.
-                const Mat4 pose = Mat4::FromPose(location.pose);
-                hand.rayOrigin = pose.Position();
-                hand.rayDirection = Normalize(pose.Axis(2) * -1.0f);
+                const Mat4 pose = Mat4::fromPose(location.pose);
+                hand.rayOrigin = pose.position();
+                hand.rayDirection = normalize(pose.axis(2) * -1.0f);
                 hand.aimValid = true;
             }
         }
 
         hand.jointsValid = false;
-        if (trackers_[index] != nullptr)
+        if (_trackers[index] != nullptr)
         {
             std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT> joints{};
             XrHandJointLocationsEXT locations{XR_TYPE_HAND_JOINT_LOCATIONS_EXT};
@@ -102,7 +102,7 @@ void HandInput::Update(XrSpace worldSpace, XrTime time, const std::array<XrSpace
             const XrHandJointLocationEXT& thumb = joints[XR_HAND_JOINT_THUMB_TIP_EXT];
             const XrHandJointLocationEXT& indexTip = joints[XR_HAND_JOINT_INDEX_TIP_EXT];
             if (XR_SUCCEEDED(
-                        xrLocateHandJointsEXT_(trackers_[index].get(), &locateInfo, &locations)) &&
+                        _xrLocateHandJointsEXT(_trackers[index].get(), &locateInfo, &locations)) &&
                 locations.isActive == XR_TRUE &&
                 (thumb.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0 &&
                 (indexTip.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0)
@@ -115,7 +115,7 @@ void HandInput::Update(XrSpace worldSpace, XrTime time, const std::array<XrSpace
 
         if (hand.jointsValid)
         {
-            const float distance = Length(hand.thumbTip - hand.indexTip);
+            const float distance = length(hand.thumbTip - hand.indexTip);
             if (distance < kPinchClose) hand.pinching = true;
             if (distance > kPinchRelease) hand.pinching = false;
         }

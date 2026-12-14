@@ -35,22 +35,22 @@ inline XrVector3f operator*(const XrVector3f& a, float s)
 {
     return {a.x * s, a.y * s, a.z * s};
 }
-inline float Dot(const XrVector3f& a, const XrVector3f& b)
+inline float dot(const XrVector3f& a, const XrVector3f& b)
 {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }
-inline XrVector3f Cross(const XrVector3f& a, const XrVector3f& b)
+inline XrVector3f cross(const XrVector3f& a, const XrVector3f& b)
 {
     return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
 }
-inline float Length(const XrVector3f& a)
+inline float length(const XrVector3f& a)
 {
-    return std::sqrt(Dot(a, a));
+    return std::sqrt(dot(a, a));
 }
-inline XrVector3f Normalize(const XrVector3f& a)
+inline XrVector3f normalize(const XrVector3f& a)
 {
-    const float length = Length(a);
-    return length > 1e-6f ? a * (1.0f / length) : XrVector3f{0, 0, 0};
+    const float magnitude = length(a);
+    return magnitude > 1e-6f ? a * (1.0f / magnitude) : XrVector3f{0, 0, 0};
 }
 
 class Mat4
@@ -58,34 +58,34 @@ class Mat4
 public:
     std::array<float, 16> m{};  // Column-major.
 
-    static Mat4 Identity() { return {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}; }
+    static Mat4 identity() { return {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}; }
 
-    static Mat4 Scale(float s) { return {{s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1}}; }
+    static Mat4 scale(float s) { return {{s, 0, 0, 0, 0, s, 0, 0, 0, 0, s, 0, 0, 0, 0, 1}}; }
 
-    static Mat4 Scale(float x, float y, float z)
+    static Mat4 scale(float x, float y, float z)
     {
         return {{x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1}};
     }
 
-    static Mat4 Translation(const XrVector3f& t)
+    static Mat4 translation(const XrVector3f& t)
     {
         return {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, t.x, t.y, t.z, 1}};
     }
 
-    static Mat4 RotationY(float radians)
+    static Mat4 rotationY(float radians)
     {
         const float c = std::cos(radians), s = std::sin(radians);
         return {{c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1}};
     }
 
-    static Mat4 RotationX(float radians)
+    static Mat4 rotationX(float radians)
     {
         const float c = std::cos(radians), s = std::sin(radians);
         return {{1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1}};
     }
 
     // Rigid transform from an OpenXR pose.
-    static Mat4 FromPose(const XrPosef& pose)
+    static Mat4 fromPose(const XrPosef& pose)
     {
         const float x = pose.orientation.x, y = pose.orientation.y, z = pose.orientation.z,
                     w = pose.orientation.w;
@@ -106,12 +106,12 @@ public:
         return r;
     }
 
-    // Column `axis` (0 = X, 1 = Y, 2 = Z) of the rotation part: that local axis in parent space.
-    XrVector3f Axis(int axis) const { return {m[axis * 4], m[axis * 4 + 1], m[axis * 4 + 2]}; }
-    XrVector3f Position() const { return {m[12], m[13], m[14]}; }
+    // Column `index` (0 = X, 1 = Y, 2 = Z) of the rotation part: that local axis in parent space.
+    XrVector3f axis(int index) const { return {m[index * 4], m[index * 4 + 1], m[index * 4 + 2]}; }
+    XrVector3f position() const { return {m[12], m[13], m[14]}; }
 
     // Inverse of a rigid transform (rotation + translation).
-    Mat4 RigidInverse() const
+    Mat4 rigidInverse() const
     {
         Mat4 r{};
         for (int c = 0; c < 3; ++c)
@@ -127,7 +127,7 @@ public:
     }
 
     // Asymmetric-FOV perspective projection mapping depth to [0, 1].
-    static Mat4 Projection(const XrFovf& fov, float nearZ, float farZ)
+    static Mat4 projection(const XrFovf& fov, float nearZ, float farZ)
     {
         const float l = std::tan(fov.angleLeft), r = std::tan(fov.angleRight);
         const float d = std::tan(fov.angleDown), u = std::tan(fov.angleUp);

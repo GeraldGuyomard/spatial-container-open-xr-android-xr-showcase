@@ -26,8 +26,8 @@
 // graphics binding, the pipelines and the shared geometry, and creates one RenderTarget per
 // container.
 //
-// Call order: Initialize -> SessionBinding -> (xrCreateSession) -> CreateTarget per container ->
-// per frame and container: EnsureSwapchains + Render. Targets are destroyed before the session,
+// Call order: initialize -> sessionBinding -> (xrCreateSession) -> createTarget per container ->
+// per frame and container: ensureSwapchains + render. Targets are destroyed before the session,
 // and the Renderer after it.
 
 #include <EGL/egl.h>
@@ -48,50 +48,50 @@ class RenderTarget;
 class Renderer
 {
 public:
-    explicit Renderer(JavaVM* vm) : vm_(vm) {}
+    explicit Renderer(JavaVM* vm) : _vm(vm) {}
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 
     // Creates the EGL context for the session binding and the WebGPU device.
-    bool Initialize(XrInstance instance, XrSystemId systemId);
+    bool initialize(XrInstance instance, XrSystemId systemId);
 
-    // Graphics binding structure to chain into XrSessionCreateInfo (valid after Initialize).
-    const void* SessionBinding() const { return &binding_; }
+    // Graphics binding structure to chain into XrSessionCreateInfo (valid after initialize).
+    const void* sessionBinding() const { return &_binding; }
 
-    // Resources for one more container (valid after Initialize).
-    std::unique_ptr<RenderTarget> CreateTarget();
+    // Resources for one more container (valid after initialize).
+    std::unique_ptr<RenderTarget> createTarget();
 
 private:
     friend class RenderTarget;
 
-    bool CreateEglContext();
-    bool InitializeDawn();
+    bool createEglContext();
+    bool initializeDawn();
     // (Re)creates the pipelines when a surface reports another format.
-    void EnsurePipelines(wgpu::TextureFormat format);
+    void ensurePipelines(wgpu::TextureFormat format);
 
-    JavaVM* vm_ = nullptr;
-    PFN_xrCreateSwapchainAndroidSurfaceKHR xrCreateSwapchainAndroidSurfaceKHR_ = nullptr;
+    JavaVM* _vm = nullptr;
+    PFN_xrCreateSwapchainAndroidSurfaceKHR _xrCreateSwapchainAndroidSurfaceKHR = nullptr;
 
     // Members are destroyed in reverse order: the Dawn objects (last created first), then EGL.
 
     // EGL context used only to satisfy the session graphics binding.
-    EglDisplayPtr eglDisplay_;
-    EglContextPtr eglContext_;
-    EglSurfacePtr eglSurface_;
-    EGLConfig eglConfig_ = nullptr;
-    XrGraphicsBindingOpenGLESAndroidKHR binding_{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
+    EglDisplayPtr _eglDisplay;
+    EglContextPtr _eglContext;
+    EglSurfacePtr _eglSurface;
+    EGLConfig _eglConfig = nullptr;
+    XrGraphicsBindingOpenGLESAndroidKHR _binding{XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR};
 
-    wgpu::Instance instance_;
-    wgpu::Adapter adapter_;
-    wgpu::Device device_;
-    wgpu::Queue queue_;
-    wgpu::BindGroupLayout bindGroupLayout_;
-    wgpu::Buffer cubeVertexBuffer_;
-    wgpu::Buffer cubeIndexBuffer_;
-    uint32_t cubeIndexCount_ = 0;
-    wgpu::TextureFormat surfaceFormat_ = wgpu::TextureFormat::Undefined;
-    wgpu::RenderPipeline litPipeline_;
-    wgpu::RenderPipeline linePipeline_;
+    wgpu::Instance _instance;
+    wgpu::Adapter _adapter;
+    wgpu::Device _device;
+    wgpu::Queue _queue;
+    wgpu::BindGroupLayout _bindGroupLayout;
+    wgpu::Buffer _cubeVertexBuffer;
+    wgpu::Buffer _cubeIndexBuffer;
+    uint32_t _cubeIndexCount = 0;
+    wgpu::TextureFormat _surfaceFormat = wgpu::TextureFormat::Undefined;
+    wgpu::RenderPipeline _litPipeline;
+    wgpu::RenderPipeline _linePipeline;
 };
 
 // The surface swapchain, depth texture, uniforms and line vertices of one container. Every
@@ -101,37 +101,37 @@ class RenderTarget
 {
 public:
     explicit RenderTarget(Renderer& renderer);
-    ~RenderTarget() { DestroySwapchains(); }
+    ~RenderTarget() { destroySwapchains(); }
     RenderTarget(const RenderTarget&) = delete;
     RenderTarget& operator=(const RenderTarget&) = delete;
 
     // (Re)creates the swapchain for both eyes side by side, eyeWidth x eyeHeight each.
-    bool EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight);
-    void DestroySwapchains();
+    bool ensureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight);
+    void destroySwapchains();
 
     // Renders the draw list and fills each view's subImage. Returns false if nothing should be
     // submitted this frame.
-    bool Render(const EyeViews& eyes, const SceneDraws& scene,
+    bool render(const EyeViews& eyes, const SceneDraws& scene,
                 std::array<XrCompositionLayerProjectionView, 2>& views);
 
 private:
-    bool ConfigureSurface(ANativeWindowPtr window, uint32_t width, uint32_t height);
-    void ReleaseSurface();
+    bool configureSurface(ANativeWindowPtr window, uint32_t width, uint32_t height);
+    void releaseSurface();
 
-    Renderer& r_;
-    uint32_t eyeWidth_ = 0;
-    uint32_t eyeHeight_ = 0;
-    bool swapchainFailed_ = false;
+    Renderer& _renderer;
+    uint32_t _eyeWidth = 0;
+    uint32_t _eyeHeight = 0;
+    bool _swapchainFailed = false;
 
     // Destroyed in reverse declaration order: depth texture, Dawn surface, window, swapchain, the
     // swapchain's Java Surface, then the buffers.
-    wgpu::Buffer uniformBuffer_;
+    wgpu::Buffer _uniformBuffer;
     wgpu::Buffer
-            lineBuffer_;  // The frame's line vertices (kMaxLineVertices), rewritten each frame.
-    wgpu::BindGroup bindGroup_;
-    GlobalRefPtr surfaceRef_;  // The swapchain's Java Surface.
-    XrSwapchainPtr swapchain_;
-    ANativeWindowPtr window_;
-    wgpu::Surface surface_;
-    wgpu::Texture depthTexture_;
+            _lineBuffer;  // The frame's line vertices (kMaxLineVertices), rewritten each frame.
+    wgpu::BindGroup _bindGroup;
+    GlobalRefPtr _surfaceRef;  // The swapchain's Java Surface.
+    XrSwapchainPtr _swapchain;
+    ANativeWindowPtr _window;
+    wgpu::Surface _surface;
+    wgpu::Texture _depthTexture;
 };

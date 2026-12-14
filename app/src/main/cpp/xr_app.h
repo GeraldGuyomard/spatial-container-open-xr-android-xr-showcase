@@ -43,21 +43,21 @@
 class XrApp
 {
 public:
-    XrApp(JavaVM* vm, jobject activity) : vm_(vm), activity_(activity) {}
+    XrApp(JavaVM* vm, jobject activity) : _vm(vm), _activity(activity) {}
     ~XrApp();
     XrApp(const XrApp&) = delete;
     XrApp& operator=(const XrApp&) = delete;
 
-    bool Initialize();
+    bool initialize();
     // Processes OpenXR events. Sets *exitRequested when the app should quit.
-    void PollEvents(bool* exitRequested);
-    bool IsSessionRunning() const { return sessionRunning_; }
-    void RenderFrame();
+    void pollEvents(bool* exitRequested);
+    bool isSessionRunning() const { return _sessionRunning; }
+    void renderFrame();
 
     // Thread-safe: called from the UI thread.
-    void RequestClear() { clearRequested_ = true; }
-    int PlaneCount() const { return planeCount_; }
-    int PlacedCount() const { return placedCount_; }
+    void requestClear() { _clearRequested = true; }
+    int planeCount() const { return _planeCount; }
+    int placedCount() const { return _placedCount; }
 
 private:
     // What the container submits in xrEndFrame; must stay alive until that call.
@@ -75,22 +75,22 @@ private:
                 XR_TYPE_SPATIAL_CONTAINER_LAYER_VOLUME_CLIPPING_EXT};
     };
 
-    bool CreateInstance();
-    bool InitializeSystem();
-    bool CreateSession();
-    void CreateActions();
-    bool CreateWorldSpace();
-    bool CreateContainer();
-    void DestroyContainer();
-    void HandleContainerEvent(const XrEventDataBuffer& event);
-    void SyncActions();
+    bool createInstance();
+    bool initializeSystem();
+    bool createSession();
+    void createActions();
+    bool createWorldSpace();
+    bool createContainer();
+    void destroyContainer();
+    void handleContainerEvent(const XrEventDataBuffer& event);
+    void syncActions();
     // Hover hits, pinch placements and the panel's Clear request.
-    void UpdateInteraction(XrTime time);
-    void UpdateRenderingState();
-    SceneInput BuildSceneInput(float timeSeconds) const;
+    void updateInteraction(XrTime time);
+    void updateRenderingState();
+    SceneInput buildSceneInput(float timeSeconds) const;
     // Renders the container; returns true and fills `submission` if it has a layer this frame.
-    bool RenderContainer(XrTime displayTime, ContainerSubmission* submission);
-    float Seconds(XrTime time) const;
+    bool renderContainer(XrTime displayTime, ContainerSubmission* submission);
+    float seconds(XrTime time) const;
 
     // A cube placed with a pinch, in world space.
     class PlacedCube
@@ -101,68 +101,68 @@ private:
     };
     static constexpr size_t kMaxPlaced = 32;
 
-    JavaVM* vm_ = nullptr;
-    jobject activity_ = nullptr;  // Global ref owned by the caller.
-    std::atomic<bool> clearRequested_{false};
-    std::atomic<int> planeCount_{0};
-    std::atomic<int> placedCount_{0};
+    JavaVM* _vm = nullptr;
+    jobject _activity = nullptr;  // Global ref owned by the caller.
+    std::atomic<bool> _clearRequested{false};
+    std::atomic<int> _planeCount{0};
+    std::atomic<int> _placedCount{0};
 
-    XrSystemId systemId_ = XR_NULL_SYSTEM_ID;
-    XrSessionState sessionState_ = XR_SESSION_STATE_UNKNOWN;
-    bool sessionRunning_ = false;
-    XrEnvironmentBlendMode blendMode_ = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-    XrViewConfigurationType viewConfigType_ = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
-    std::vector<XrViewConfigurationView> configViews_;
-    bool hasHandInteraction_ = false;
-    bool hasHandTracking_ = false;
-    bool hasPlaneTracking_ = false;
-    XrTime startTime_ = 0;
+    XrSystemId _systemId = XR_NULL_SYSTEM_ID;
+    XrSessionState _sessionState = XR_SESSION_STATE_UNKNOWN;
+    bool _sessionRunning = false;
+    XrEnvironmentBlendMode _blendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
+    XrViewConfigurationType _viewConfigType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    std::vector<XrViewConfigurationView> _configViews;
+    bool _hasHandInteraction = false;
+    bool _hasHandTracking = false;
+    bool _hasPlaneTracking = false;
+    XrTime _startTime = 0;
 
     // Container state, from the runtime's events.
-    bool visible_ = false;
-    bool interactable_ = false;
-    bool rendering_ = false;
-    bool closed_ = false;
-    bool lastCanSubmit_ = false;
-    bool worldLocated_ = true;
-    XrSpatialContainerBoundsModeEXT boundsMode_ = XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT;
+    bool _visible = false;
+    bool _interactable = false;
+    bool _rendering = false;
+    bool _closed = false;
+    bool _lastCanSubmit = false;
+    bool _worldLocated = true;
+    XrSpatialContainerBoundsModeEXT _boundsMode = XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT;
 
     // Interaction state, in world space.
-    std::vector<PlacedCube> placed_;
-    std::array<PlaneHit, 2> hits_{};
-    std::array<bool, 2> hitValid_{};
+    std::vector<PlacedCube> _placed;
+    std::array<PlaneHit, 2> _hits{};
+    std::array<bool, 2> _hitValid{};
 
-    // Actions belong to actionSet_ and are destroyed with it.
-    XrAction aimAction_ = XR_NULL_HANDLE;
-    std::array<XrPath, 2> handPaths_{XR_NULL_PATH, XR_NULL_PATH};
+    // Actions belong to _actionSet and are destroyed with it.
+    XrAction _aimAction = XR_NULL_HANDLE;
+    std::array<XrPath, 2> _handPaths{XR_NULL_PATH, XR_NULL_PATH};
 
     // Owned objects. Members are destroyed in reverse declaration order, so the order below is
     // the teardown order read bottom-up: the container (its render target, space and handle), the
     // hand trackers, the plane tracker, the world and aim spaces and action set, the session, the
     // GPU device (after the session that used it), the instance, and last the thread's JNI
     // attachment (global refs are deleted through it until then).
-    AttachedJniEnvPtr env_;
-    XrInstancePtr instance_;
-    std::unique_ptr<Renderer> renderer_;
-    XrSessionPtr session_;
-    XrActionSetPtr actionSet_;
-    std::array<XrSpacePtr, 2> aimSpaces_;
-    XrSpacePtr worldSpace_;
-    std::unique_ptr<PlaneTracker> planeTracker_;
-    std::unique_ptr<HandInput> handInput_;
-    XrSpatialContainerPtr container_;
-    XrSpacePtr containerSpace_;
-    std::unique_ptr<RenderTarget> target_;
+    AttachedJniEnvPtr _env;
+    XrInstancePtr _instance;
+    std::unique_ptr<Renderer> _renderer;
+    XrSessionPtr _session;
+    XrActionSetPtr _actionSet;
+    std::array<XrSpacePtr, 2> _aimSpaces;
+    XrSpacePtr _worldSpace;
+    std::unique_ptr<PlaneTracker> _planeTracker;
+    std::unique_ptr<HandInput> _handInput;
+    XrSpatialContainerPtr _container;
+    XrSpacePtr _containerSpace;
+    std::unique_ptr<RenderTarget> _target;
 
-    PFN_xrCreateSpatialContainerEXT xrCreateSpatialContainerEXT_ = nullptr;
-    PFN_xrDestroySpatialContainerEXT xrDestroySpatialContainerEXT_ = nullptr;
-    PFN_xrCreateSpatialContainerSpaceEXT xrCreateSpatialContainerSpaceEXT_ = nullptr;
-    PFN_xrRequestSpatialContainerVisibleEXT xrRequestSpatialContainerVisibleEXT_ = nullptr;
-    PFN_xrRequestSpatialContainerBoundsModeEXT xrRequestSpatialContainerBoundsModeEXT_ = nullptr;
-    PFN_xrGetSpatialContainerBoundsEXT xrGetSpatialContainerBoundsEXT_ = nullptr;
+    PFN_xrCreateSpatialContainerEXT _xrCreateSpatialContainerEXT = nullptr;
+    PFN_xrDestroySpatialContainerEXT _xrDestroySpatialContainerEXT = nullptr;
+    PFN_xrCreateSpatialContainerSpaceEXT _xrCreateSpatialContainerSpaceEXT = nullptr;
+    PFN_xrRequestSpatialContainerVisibleEXT _xrRequestSpatialContainerVisibleEXT = nullptr;
+    PFN_xrRequestSpatialContainerBoundsModeEXT _xrRequestSpatialContainerBoundsModeEXT = nullptr;
+    PFN_xrGetSpatialContainerBoundsEXT _xrGetSpatialContainerBoundsEXT = nullptr;
     PFN_xrEnumerateSupportedSpatialContainerGraphicsPresentationsEXT
-            xrEnumerateSupportedSpatialContainerGraphicsPresentationsEXT_ = nullptr;
-    PFN_xrBeginSpatialContainerRenderingEXT xrBeginSpatialContainerRenderingEXT_ = nullptr;
-    PFN_xrEndSpatialContainerRenderingEXT xrEndSpatialContainerRenderingEXT_ = nullptr;
-    PFN_xrLocateSpatialContainerViewsEXT xrLocateSpatialContainerViewsEXT_ = nullptr;
+            _xrEnumerateSupportedSpatialContainerGraphicsPresentationsEXT = nullptr;
+    PFN_xrBeginSpatialContainerRenderingEXT _xrBeginSpatialContainerRenderingEXT = nullptr;
+    PFN_xrEndSpatialContainerRenderingEXT _xrEndSpatialContainerRenderingEXT = nullptr;
+    PFN_xrLocateSpatialContainerViewsEXT _xrLocateSpatialContainerViewsEXT = nullptr;
 };

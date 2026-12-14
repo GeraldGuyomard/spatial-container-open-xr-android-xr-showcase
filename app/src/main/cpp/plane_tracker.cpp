@@ -38,7 +38,7 @@ constexpr std::array<XrSpatialComponentTypeEXT, 2> kComponents{
 };
 
 template <typename T>
-bool Load(XrInstance instance, const char* name, T* function)
+bool load(XrInstance instance, const char* name, T* function)
 {
     if (XR_FAILED(xrGetInstanceProcAddr(instance, name,
                                         reinterpret_cast<PFN_xrVoidFunction*>(function))))
@@ -53,39 +53,39 @@ bool Load(XrInstance instance, const char* name, T* function)
 
 PlaneTracker::~PlaneTracker()
 {
-    CancelFuture(&discoveryFuture_);
-    CancelFuture(&contextFuture_);
-    // context_ is destroyed by its deleter.
+    cancelFuture(&_discoveryFuture);
+    cancelFuture(&_contextFuture);
+    // _context is destroyed by its deleter.
 }
 
-bool PlaneTracker::Initialize(XrInstance instance, XrSystemId systemId, XrSession session)
+bool PlaneTracker::initialize(XrInstance instance, XrSystemId systemId, XrSession session)
 {
-    instance_ = instance;
-    session_ = session;
-    if (!Load(instance, "xrPollFutureEXT", &xrPollFutureEXT_) ||
-        !Load(instance, "xrCancelFutureEXT", &xrCancelFutureEXT_) ||
-        !Load(instance, "xrEnumerateSpatialCapabilitiesEXT", &xrEnumerateSpatialCapabilitiesEXT_) ||
-        !Load(instance, "xrCreateSpatialContextAsyncEXT", &xrCreateSpatialContextAsyncEXT_) ||
-        !Load(instance, "xrCreateSpatialContextCompleteEXT", &xrCreateSpatialContextCompleteEXT_) ||
-        !Load(instance, "xrDestroySpatialContextEXT", &xrDestroySpatialContextEXT_) ||
-        !Load(instance, "xrCreateSpatialDiscoverySnapshotAsyncEXT",
-              &xrCreateSpatialDiscoverySnapshotAsyncEXT_) ||
-        !Load(instance, "xrCreateSpatialDiscoverySnapshotCompleteEXT",
-              &xrCreateSpatialDiscoverySnapshotCompleteEXT_) ||
-        !Load(instance, "xrQuerySpatialComponentDataEXT", &xrQuerySpatialComponentDataEXT_) ||
-        !Load(instance, "xrDestroySpatialSnapshotEXT", &xrDestroySpatialSnapshotEXT_))
+    _instance = instance;
+    _session = session;
+    if (!load(instance, "xrPollFutureEXT", &_xrPollFutureEXT) ||
+        !load(instance, "xrCancelFutureEXT", &_xrCancelFutureEXT) ||
+        !load(instance, "xrEnumerateSpatialCapabilitiesEXT", &_xrEnumerateSpatialCapabilitiesEXT) ||
+        !load(instance, "xrCreateSpatialContextAsyncEXT", &_xrCreateSpatialContextAsyncEXT) ||
+        !load(instance, "xrCreateSpatialContextCompleteEXT", &_xrCreateSpatialContextCompleteEXT) ||
+        !load(instance, "xrDestroySpatialContextEXT", &_xrDestroySpatialContextEXT) ||
+        !load(instance, "xrCreateSpatialDiscoverySnapshotAsyncEXT",
+              &_xrCreateSpatialDiscoverySnapshotAsyncEXT) ||
+        !load(instance, "xrCreateSpatialDiscoverySnapshotCompleteEXT",
+              &_xrCreateSpatialDiscoverySnapshotCompleteEXT) ||
+        !load(instance, "xrQuerySpatialComponentDataEXT", &_xrQuerySpatialComponentDataEXT) ||
+        !load(instance, "xrDestroySpatialSnapshotEXT", &_xrDestroySpatialSnapshotEXT))
     {
         return false;
     }
 
     uint32_t count = 0;
-    if (XR_FAILED(xrEnumerateSpatialCapabilitiesEXT_(instance, systemId, 0, &count, nullptr)))
+    if (XR_FAILED(_xrEnumerateSpatialCapabilitiesEXT(instance, systemId, 0, &count, nullptr)))
     {
         LOGE("xrEnumerateSpatialCapabilitiesEXT failed");
         return false;
     }
     std::vector<XrSpatialCapabilityEXT> capabilities(count);
-    xrEnumerateSpatialCapabilitiesEXT_(instance, systemId, count, &count, capabilities.data());
+    _xrEnumerateSpatialCapabilitiesEXT(instance, systemId, count, &count, capabilities.data());
     LOGI("Spatial capabilities offered: %u", count);
     for (XrSpatialCapabilityEXT capability : capabilities) LOGI("  capability %d", capability);
     if (std::find(capabilities.begin(), capabilities.end(),
@@ -105,114 +105,114 @@ bool PlaneTracker::Initialize(XrInstance instance, XrSystemId systemId, XrSessio
     XrSpatialContextCreateInfoEXT createInfo{XR_TYPE_SPATIAL_CONTEXT_CREATE_INFO_EXT};
     createInfo.capabilityConfigCount = static_cast<uint32_t>(configs.size());
     createInfo.capabilityConfigs = configs.data();
-    const XrResult result = xrCreateSpatialContextAsyncEXT_(session, &createInfo, &contextFuture_);
+    const XrResult result = _xrCreateSpatialContextAsyncEXT(session, &createInfo, &_contextFuture);
     if (XR_FAILED(result))
     {
         // Typically XR_ERROR_PERMISSION_INSUFFICIENT without SCENE_UNDERSTANDING_COARSE.
         LOGE("xrCreateSpatialContextAsyncEXT failed: %d: planes are off", result);
-        contextFuture_ = XR_NULL_FUTURE_EXT;
+        _contextFuture = XR_NULL_FUTURE_EXT;
         return false;
     }
     LOGI("Creating the plane-tracking spatial context");
     return true;
 }
 
-bool PlaneTracker::PollFuture(XrFutureEXT future) const
+bool PlaneTracker::pollFuture(XrFutureEXT future) const
 {
     XrFuturePollInfoEXT pollInfo{XR_TYPE_FUTURE_POLL_INFO_EXT};
     pollInfo.future = future;
     XrFuturePollResultEXT pollResult{XR_TYPE_FUTURE_POLL_RESULT_EXT};
-    return XR_SUCCEEDED(xrPollFutureEXT_(instance_, &pollInfo, &pollResult)) &&
+    return XR_SUCCEEDED(_xrPollFutureEXT(_instance, &pollInfo, &pollResult)) &&
            pollResult.state == XR_FUTURE_STATE_READY_EXT;
 }
 
-void PlaneTracker::CancelFuture(XrFutureEXT* future) const
+void PlaneTracker::cancelFuture(XrFutureEXT* future) const
 {
-    if (*future == XR_NULL_FUTURE_EXT || xrCancelFutureEXT_ == nullptr) return;
+    if (*future == XR_NULL_FUTURE_EXT || _xrCancelFutureEXT == nullptr) return;
     XrFutureCancelInfoEXT cancelInfo{XR_TYPE_FUTURE_CANCEL_INFO_EXT};
     cancelInfo.future = *future;
-    xrCancelFutureEXT_(instance_, &cancelInfo);
+    _xrCancelFutureEXT(_instance, &cancelInfo);
     *future = XR_NULL_FUTURE_EXT;
 }
 
-void PlaneTracker::OnDiscoveryRecommended(XrSpatialContextEXT context)
+void PlaneTracker::onDiscoveryRecommended(XrSpatialContextEXT context)
 {
-    if (context_ && context == context_.get()) discoveryWanted_ = true;
+    if (_context && context == _context.get()) _discoveryWanted = true;
 }
 
-void PlaneTracker::Update(XrSpace worldSpace, XrTime time)
+void PlaneTracker::update(XrSpace worldSpace, XrTime time)
 {
-    if (contextFuture_ != XR_NULL_FUTURE_EXT)
+    if (_contextFuture != XR_NULL_FUTURE_EXT)
     {
-        if (!PollFuture(contextFuture_)) return;
+        if (!pollFuture(_contextFuture)) return;
         XrCreateSpatialContextCompletionEXT completion{
                 XR_TYPE_CREATE_SPATIAL_CONTEXT_COMPLETION_EXT};
         const XrResult result =
-                xrCreateSpatialContextCompleteEXT_(session_, contextFuture_, &completion);
-        contextFuture_ = XR_NULL_FUTURE_EXT;
+                _xrCreateSpatialContextCompleteEXT(_session, _contextFuture, &completion);
+        _contextFuture = XR_NULL_FUTURE_EXT;
         if (XR_FAILED(result) || XR_FAILED(completion.futureResult))
         {
             LOGE("Spatial context creation failed: %d / %d: planes are off", result,
                  completion.futureResult);
             return;
         }
-        context_ = XrSpatialContextPtr(completion.spatialContext,
-                                       XrSpatialContextDeleter{xrDestroySpatialContextEXT_});
+        _context = XrSpatialContextPtr(completion.spatialContext,
+                                       XrSpatialContextDeleter{_xrDestroySpatialContextEXT});
         LOGI("Plane-tracking spatial context created");
     }
-    if (context_ == nullptr) return;
+    if (_context == nullptr) return;
 
-    if (discoveryFuture_ != XR_NULL_FUTURE_EXT)
+    if (_discoveryFuture != XR_NULL_FUTURE_EXT)
     {
-        if (PollFuture(discoveryFuture_)) CompleteDiscovery(worldSpace, time);
+        if (pollFuture(_discoveryFuture)) completeDiscovery(worldSpace, time);
         return;
     }
-    if (discoveryWanted_ || time - lastDiscoveryTime_ > kRediscoverNs)
+    if (_discoveryWanted || time - _lastDiscoveryTime > kRediscoverNs)
     {
-        lastDiscoveryTime_ = time;
-        StartDiscovery();
+        _lastDiscoveryTime = time;
+        startDiscovery();
     }
 }
 
-void PlaneTracker::StartDiscovery()
+void PlaneTracker::startDiscovery()
 {
-    discoveryWanted_ = false;
+    _discoveryWanted = false;
     XrSpatialDiscoverySnapshotCreateInfoEXT createInfo{
             XR_TYPE_SPATIAL_DISCOVERY_SNAPSHOT_CREATE_INFO_EXT};
     createInfo.componentTypeCount = static_cast<uint32_t>(kComponents.size());
     createInfo.componentTypes = kComponents.data();
-    const XrResult result = xrCreateSpatialDiscoverySnapshotAsyncEXT_(context_.get(), &createInfo,
-                                                                      &discoveryFuture_);
+    const XrResult result = _xrCreateSpatialDiscoverySnapshotAsyncEXT(_context.get(), &createInfo,
+                                                                      &_discoveryFuture);
     if (XR_FAILED(result))
     {
         LOGE("xrCreateSpatialDiscoverySnapshotAsyncEXT failed: %d", result);
-        discoveryFuture_ = XR_NULL_FUTURE_EXT;
+        _discoveryFuture = XR_NULL_FUTURE_EXT;
     }
 }
 
-void PlaneTracker::CompleteDiscovery(XrSpace worldSpace, XrTime time)
+void PlaneTracker::completeDiscovery(XrSpace worldSpace, XrTime time)
 {
     XrCreateSpatialDiscoverySnapshotCompletionInfoEXT completionInfo{
             XR_TYPE_CREATE_SPATIAL_DISCOVERY_SNAPSHOT_COMPLETION_INFO_EXT};
     completionInfo.baseSpace = worldSpace;
     completionInfo.time = time;
-    completionInfo.future = discoveryFuture_;
+    completionInfo.future = _discoveryFuture;
     XrCreateSpatialDiscoverySnapshotCompletionEXT completion{
             XR_TYPE_CREATE_SPATIAL_DISCOVERY_SNAPSHOT_COMPLETION_EXT};
-    const XrResult result = xrCreateSpatialDiscoverySnapshotCompleteEXT_(
-            context_.get(), &completionInfo, &completion);
-    discoveryFuture_ = XR_NULL_FUTURE_EXT;
+    const XrResult result = _xrCreateSpatialDiscoverySnapshotCompleteEXT(
+            _context.get(), &completionInfo, &completion);
+    _discoveryFuture = XR_NULL_FUTURE_EXT;
     if (XR_FAILED(result) || XR_FAILED(completion.futureResult))
     {
         LOGE("Discovery snapshot failed: %d / %d", result, completion.futureResult);
         return;
     }
     XrSpatialSnapshotPtr snapshot(completion.snapshot,
-                                  XrSpatialSnapshotDeleter{xrDestroySpatialSnapshotEXT_});
-    ReadPlanes(snapshot.get());
+                                  XrSpatialSnapshotDeleter{_xrDestroySpatialSnapshotEXT});
+    readPlanes(snapshot.get());
 }
 
-void PlaneTracker::ReadPlanes(XrSpatialSnapshotEXT snapshot)
+void PlaneTracker::readPlanes(XrSpatialSnapshotEXT snapshot)
 {
     XrSpatialComponentDataQueryConditionEXT condition{
             XR_TYPE_SPATIAL_COMPONENT_DATA_QUERY_CONDITION_EXT};
@@ -222,7 +222,7 @@ void PlaneTracker::ReadPlanes(XrSpatialSnapshotEXT snapshot)
     // Two-call idiom: the entity count first, then the data.
     XrSpatialComponentDataQueryResultEXT queryResult{
             XR_TYPE_SPATIAL_COMPONENT_DATA_QUERY_RESULT_EXT};
-    XrResult result = xrQuerySpatialComponentDataEXT_(snapshot, &condition, &queryResult);
+    XrResult result = _xrQuerySpatialComponentDataEXT(snapshot, &condition, &queryResult);
     if (XR_FAILED(result))
     {
         LOGE("xrQuerySpatialComponentDataEXT (count) failed: %d", result);
@@ -250,7 +250,7 @@ void PlaneTracker::ReadPlanes(XrSpatialSnapshotEXT snapshot)
     queryResult.entityStates = states.data();
     if (count > 0)
     {
-        result = xrQuerySpatialComponentDataEXT_(snapshot, &condition, &queryResult);
+        result = _xrQuerySpatialComponentDataEXT(snapshot, &condition, &queryResult);
         if (XR_FAILED(result))
         {
             LOGE("xrQuerySpatialComponentDataEXT failed: %d", result);
@@ -269,56 +269,56 @@ void PlaneTracker::ReadPlanes(XrSpatialSnapshotEXT snapshot)
         }
         // The rectangle spans two local axes of its center pose; the third is the normal. Take
         // the axis closest to up as the normal rather than assuming which one the runtime uses.
-        const Mat4 pose = Mat4::FromPose(bounds[i].center);
+        const Mat4 pose = Mat4::fromPose(bounds[i].center);
         int normalAxis = 0;
         for (int axis = 1; axis < 3; ++axis)
         {
-            if (std::fabs(Dot(pose.Axis(axis), up)) > std::fabs(Dot(pose.Axis(normalAxis), up)))
+            if (std::fabs(dot(pose.axis(axis), up)) > std::fabs(dot(pose.axis(normalAxis), up)))
             {
                 normalAxis = axis;
             }
         }
-        XrVector3f normal = pose.Axis(normalAxis);
-        if (Dot(normal, up) < 0.0f) normal = normal * -1.0f;
-        if (Dot(normal, up) < kMinUpDot) continue;
+        XrVector3f normal = pose.axis(normalAxis);
+        if (dot(normal, up) < 0.0f) normal = normal * -1.0f;
+        if (dot(normal, up) < kMinUpDot) continue;
         const int axisU = normalAxis == 0 ? 1 : 0;
         const int axisV = normalAxis == 2 ? 1 : 2;
-        if (!loggedAxes_)
+        if (!_loggedAxes)
         {
             LOGI("Plane rectangles span local axes %d and %d; local axis %d is the normal", axisU,
                  axisV, normalAxis);
-            loggedAxes_ = true;
+            _loggedAxes = true;
         }
         Plane plane{};
-        plane.center = pose.Position();
+        plane.center = pose.position();
         plane.normal = normal;
-        plane.axisU = pose.Axis(axisU);
-        plane.axisV = pose.Axis(axisV);
+        plane.axisU = pose.axis(axisU);
+        plane.axisV = pose.axis(axisV);
         plane.halfU = bounds[i].extents.width * 0.5f;
         plane.halfV = bounds[i].extents.height * 0.5f;
         planes.push_back(plane);
     }
-    if (planes.size() != planes_.size())
+    if (planes.size() != _planes.size())
     {
         LOGI("Horizontal planes: %zu (of %u entities)", planes.size(), count);
     }
-    planes_ = std::move(planes);
+    _planes = std::move(planes);
 }
 
-bool PlaneTracker::Raycast(const XrVector3f& origin, const XrVector3f& direction,
+bool PlaneTracker::raycast(const XrVector3f& origin, const XrVector3f& direction,
                            PlaneHit* hit) const
 {
     bool found = false;
-    for (const Plane& plane : planes_)
+    for (const Plane& plane : _planes)
     {
-        const float denominator = Dot(direction, plane.normal);
+        const float denominator = dot(direction, plane.normal);
         if (std::fabs(denominator) < 1e-4f) continue;  // Parallel to the plane.
-        const float t = Dot(plane.center - origin, plane.normal) / denominator;
+        const float t = dot(plane.center - origin, plane.normal) / denominator;
         if (t <= 0.0f || (found && t >= hit->distance)) continue;
         const XrVector3f point = origin + direction * t;
         const XrVector3f local = point - plane.center;
-        if (std::fabs(Dot(local, plane.axisU)) > plane.halfU ||
-            std::fabs(Dot(local, plane.axisV)) > plane.halfV)
+        if (std::fabs(dot(local, plane.axisU)) > plane.halfU ||
+            std::fabs(dot(local, plane.axisV)) > plane.halfV)
         {
             continue;
         }

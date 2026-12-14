@@ -47,13 +47,13 @@ static_assert(offsetof(Vertex, color) == 6 * sizeof(float), "Vertex.color follow
 static_assert(sizeof(Vertex) == 9 * sizeof(float), "Vertex is three packed float3");
 
 // Unit cube (positions in [-1, 1]) with per-face normals, as an indexed triangle list.
-void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices);
+void buildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices);
 
 class EyeView
 {
 public:
     // Projection uses [0, 1] clip depth and +Y up in clip space (WebGPU conventions).
-    Mat4 viewProjection = Mat4::Identity();
+    Mat4 viewProjection = Mat4::identity();
     uint32_t viewportX = 0;
     uint32_t viewportY = 0;
     uint32_t viewportWidth = 0;
@@ -62,9 +62,9 @@ public:
 using EyeViews = std::array<EyeView, 2>;
 
 // Both eyes side by side in one image of (2 * eyeWidth) x eyeHeight.
-EyeViews BuildEyeViews(const std::array<XrView, 2>& views, uint32_t eyeWidth, uint32_t eyeHeight);
+EyeViews buildEyeViews(const std::array<XrView, 2>& views, uint32_t eyeWidth, uint32_t eyeHeight);
 
-// What the app knows this frame, all in world space (a fixed LOCAL reference space). BuildScene
+// What the app knows this frame, all in world space (a fixed LOCAL reference space). buildScene
 // turns it into draws in the container's space.
 class ScenePlane
 {
@@ -94,7 +94,7 @@ class SceneInput
 {
 public:
     float timeSeconds = 0.0f;
-    Mat4 worldToContainer = Mat4::Identity();
+    Mat4 worldToContainer = Mat4::identity();
     std::vector<ScenePlane> planes;
     std::array<SceneRay, 2> rays{};
     std::vector<SceneCube> cubes;
@@ -115,7 +115,7 @@ public:
     };
 
     Mesh mesh = Mesh::Cube;
-    Mat4 model = Mat4::Identity();  // Object to container space.
+    Mat4 model = Mat4::identity();  // Object to container space.
     // rgb multiplies the colour; w selects the cube palette (0 cool, 1 white).
     std::array<float, 4> tint{1.0f, 1.0f, 1.0f, 0.0f};
 };
@@ -127,16 +127,16 @@ public:
     std::vector<Vertex> lines;  // Line list in world space, drawn by the Lines draw.
 };
 
-void BuildScene(const SceneInput& input, SceneDraws* out);
+void buildScene(const SceneInput& input, SceneDraws* out);
 
 // Uniforms (shader_types.h): one slot per draw per eye at this stride (dynamic uniform offsets).
 constexpr uint32_t kUniformStride = 256;
 constexpr uint32_t kUniformBufferSize = kUniformStride * kMaxDraws * 2;
 
-inline uint32_t UniformOffset(uint32_t eye, uint32_t draw)
+inline uint32_t uniformOffset(uint32_t eye, uint32_t draw)
 {
     return (eye * kMaxDraws + draw) * kUniformStride;
 }
 
 // Fills `out` (kUniformBufferSize bytes) with the uniforms of every draw for both eyes.
-void PackUniforms(const EyeViews& eyes, const SceneDraws& draws, std::span<uint8_t> out);
+void packUniforms(const EyeViews& eyes, const SceneDraws& draws, std::span<uint8_t> out);

@@ -125,10 +125,18 @@ These apply to the native code in `app/src/main/cpp`.
   that fits on one line keeps both braces on that line, for short accessors in a class.
 - 4-space indents, 100-column lines.
 
-**Conditions.** Only a `bool` is tested directly (`if (visible_)`, `if (!canSubmit)`). Everything
+**Naming.** camelCase everywhere:
+
+- functions and methods start lowercase: `initialize()`, `renderFrame()`, `buildScene()`;
+- private and protected members start with `_`: `_sessionState`, `_planeTracker`, `_xrPollFutureEXT`;
+- public members, parameters and locals have no prefix: `plane.center`, `eyeWidth`;
+- types start uppercase (`XrApp`, `PlaneHit`), constants with `k` (`kMaxDraws`), globals with `g`
+  (`gApp`).
+
+**Conditions.** Only a `bool` is tested directly (`if (_visible)`, `if (!canSubmit)`). Everything
 else is compared explicitly:
 
-- pointers and smart pointers with `nullptr`: `if (container_ == nullptr)`, not `if (!container_)`;
+- pointers and smart pointers with `nullptr`: `if (_container == nullptr)`, not `if (!_container)`;
 - OpenXR handles with `XR_NULL_HANDLE`, and `XrBool32` with `XR_TRUE` or `XR_FALSE`;
 - `EGLBoolean` results with `EGL_FALSE`;
 - integers and bit masks with a number: `(flags & bit) != 0`.
@@ -137,7 +145,7 @@ else is compared explicitly:
 
 - Use `std::array` instead of C arrays, `std::span` and `std::string_view` for views, and plain
   assignment instead of `memcpy` or `strcpy`. C-style code stays only at the boundary with a C API
-  (OpenXR, EGL, JNI) or a raw byte buffer, converted there (`.data()`, `CopyName`).
+  (OpenXR, EGL, JNI) or a raw byte buffer, converted there (`.data()`, `copyName`).
 - Prefer the `class` keyword over `struct`, plain data included: `class Plane { public: ... };`.
   `struct` stays only where another language needs it (the WGSL side of `shader_types.h`).
 - Never leave a member uninitialized: give every member a default initializer (`{}`, `= 0`,

@@ -49,24 +49,24 @@ public:
     HandInput& operator=(const HandInput&) = delete;
 
     // Creates the two hand trackers. Returns false (and logs why) if hand tracking is unavailable,
-    // e.g. without the HAND_TRACKING permission. Update still locates the aim rays then, without
+    // e.g. without the HAND_TRACKING permission. update() still locates the aim rays then, without
     // ever pinching.
-    bool Initialize(XrInstance instance, XrSession session);
+    bool initialize(XrInstance instance, XrSession session);
 
     // Locates the joints and the aim spaces (0 = left, 1 = right; may be null) in `worldSpace`.
     // Call after xrSyncActions.
-    void Update(XrSpace worldSpace, XrTime time, const std::array<XrSpace, 2>& aimSpaces);
+    void update(XrSpace worldSpace, XrTime time, const std::array<XrSpace, 2>& aimSpaces);
 
-    const HandState& hand(int index) const { return hands_[index]; }
+    const HandState& hand(int index) const { return _hands[index]; }
 
 private:
     // Pinch closes below this thumb-index tip distance and opens again above the release one.
     static constexpr float kPinchClose = 0.015f;
     static constexpr float kPinchRelease = 0.03f;
 
-    std::array<HandState, 2> hands_{};
-    std::array<XrHandTrackerPtr, 2> trackers_;
-    PFN_xrCreateHandTrackerEXT xrCreateHandTrackerEXT_ = nullptr;
-    PFN_xrDestroyHandTrackerEXT xrDestroyHandTrackerEXT_ = nullptr;
-    PFN_xrLocateHandJointsEXT xrLocateHandJointsEXT_ = nullptr;
+    std::array<HandState, 2> _hands{};
+    std::array<XrHandTrackerPtr, 2> _trackers;
+    PFN_xrCreateHandTrackerEXT _xrCreateHandTrackerEXT = nullptr;
+    PFN_xrDestroyHandTrackerEXT _xrDestroyHandTrackerEXT = nullptr;
+    PFN_xrLocateHandJointsEXT _xrLocateHandJointsEXT = nullptr;
 };

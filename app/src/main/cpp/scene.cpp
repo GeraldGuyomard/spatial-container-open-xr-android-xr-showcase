@@ -22,7 +22,7 @@
 #include <cstring>
 #include <utility>
 
-void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices)
+void buildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices)
 {
     using Float3 = std::array<float, 3>;
     class Face
@@ -60,13 +60,13 @@ void BuildCube(std::vector<Vertex>* vertices, std::vector<uint16_t>* indices)
     }
 }
 
-EyeViews BuildEyeViews(const std::array<XrView, 2>& views, uint32_t eyeWidth, uint32_t eyeHeight)
+EyeViews buildEyeViews(const std::array<XrView, 2>& views, uint32_t eyeWidth, uint32_t eyeHeight)
 {
     EyeViews eyes{};
     for (uint32_t eye = 0; eye < eyes.size(); ++eye)
     {
-        const Mat4 view = Mat4::FromPose(views[eye].pose).RigidInverse();
-        eyes[eye].viewProjection = Mat4::Projection(views[eye].fov, kNearZ, kFarZ) * view;
+        const Mat4 view = Mat4::fromPose(views[eye].pose).rigidInverse();
+        eyes[eye].viewProjection = Mat4::projection(views[eye].fov, kNearZ, kFarZ) * view;
         eyes[eye].viewportX = eye * eyeWidth;
         eyes[eye].viewportY = 0;
         eyes[eye].viewportWidth = eyeWidth;
@@ -92,7 +92,7 @@ constexpr Color kRayHitColor{1.00f, 1.00f, 1.00f};
 constexpr Color kRayMissColor{0.45f, 0.45f, 0.50f};
 constexpr Color kMarkerColor{1.00f, 0.85f, 0.25f};
 
-void AddLine(std::vector<Vertex>* lines, const XrVector3f& a, const XrVector3f& b,
+void addLine(std::vector<Vertex>* lines, const XrVector3f& a, const XrVector3f& b,
              const Color& color)
 {
     if (lines->size() + 2 > kMaxLineVertices) return;
@@ -100,7 +100,7 @@ void AddLine(std::vector<Vertex>* lines, const XrVector3f& a, const XrVector3f& 
 }
 
 // The 12 edges of an axis-aligned box.
-void AddBoxEdges(std::vector<Vertex>* lines, const XrVector3f& center, float half,
+void addBoxEdges(std::vector<Vertex>* lines, const XrVector3f& center, float half,
                  const Color& color)
 {
     auto corner = [&](int i)
@@ -112,20 +112,20 @@ void AddBoxEdges(std::vector<Vertex>* lines, const XrVector3f& center, float hal
     {
         for (int bit : {1, 2, 4})
         {
-            if ((a & bit) == 0) AddLine(lines, corner(a), corner(a | bit), color);
+            if ((a & bit) == 0) addLine(lines, corner(a), corner(a | bit), color);
         }
     }
 }
 
 // A flat ring on the surface at `center`, plus a short tick along the normal. While pinching,
 // spokes fill it in.
-void AddHitMarker(std::vector<Vertex>* lines, const XrVector3f& center, const XrVector3f& normal,
+void addHitMarker(std::vector<Vertex>* lines, const XrVector3f& center, const XrVector3f& normal,
                   bool pinching)
 {
     const XrVector3f reference =
             std::fabs(normal.x) < 0.9f ? XrVector3f{1, 0, 0} : XrVector3f{0, 0, 1};
-    const XrVector3f u = Normalize(Cross(normal, reference));
-    const XrVector3f v = Cross(normal, u);
+    const XrVector3f u = normalize(cross(normal, reference));
+    const XrVector3f v = cross(normal, u);
     const XrVector3f lifted = center + normal * 0.003f;  // Avoid z-fighting with the plane.
     auto onRing = [&](int i)
     {
@@ -134,15 +134,15 @@ void AddHitMarker(std::vector<Vertex>* lines, const XrVector3f& center, const Xr
     };
     for (int i = 0; i < kRingSegments; ++i)
     {
-        AddLine(lines, onRing(i), onRing(i + 1), kMarkerColor);
-        if (pinching && i % 2 == 0) AddLine(lines, lifted, onRing(i), kMarkerColor);
+        addLine(lines, onRing(i), onRing(i + 1), kMarkerColor);
+        if (pinching && i % 2 == 0) addLine(lines, lifted, onRing(i), kMarkerColor);
     }
-    AddLine(lines, lifted, lifted + normal * 0.05f, kMarkerColor);
+    addLine(lines, lifted, lifted + normal * 0.05f, kMarkerColor);
 }
 
 }  // namespace
 
-void BuildScene(const SceneInput& in, SceneDraws* out)
+void buildScene(const SceneInput& in, SceneDraws* out)
 {
     out->draws.clear();
     out->lines.clear();
@@ -152,15 +152,15 @@ void BuildScene(const SceneInput& in, SceneDraws* out)
     {
         for (size_t i = 0; i < plane.corners.size(); ++i)
         {
-            AddLine(&lines, plane.corners[i], plane.corners[(i + 1) % plane.corners.size()],
+            addLine(&lines, plane.corners[i], plane.corners[(i + 1) % plane.corners.size()],
                     kPlaneColor);
         }
     }
     for (const SceneRay& ray : in.rays)
     {
         if (!ray.visible) continue;
-        AddLine(&lines, ray.origin, ray.end, ray.hit ? kRayHitColor : kRayMissColor);
-        if (ray.hit) AddHitMarker(&lines, ray.end, ray.hitNormal, ray.pinching);
+        addLine(&lines, ray.origin, ray.end, ray.hit ? kRayHitColor : kRayMissColor);
+        if (ray.hit) addHitMarker(&lines, ray.end, ray.hitNormal, ray.pinching);
     }
 
     // One draw for every line, already in world space.
@@ -172,15 +172,15 @@ void BuildScene(const SceneInput& in, SceneDraws* out)
         const float age = in.timeSeconds - cube.spawnSeconds;
         const float grow = std::clamp(age / kSpawnSeconds, 0.0f, 1.0f);
         const XrVector3f center = cube.base + XrVector3f{0.0f, kBoxHalf, 0.0f};
-        AddBoxEdges(&lines, center, kBoxHalf * grow, kBoxColor);
-        const Mat4 model = in.worldToContainer * Mat4::Translation(center) *
-                           Mat4::RotationY(age * 0.8f) * Mat4::RotationX(age * 0.5f) *
-                           Mat4::Scale(kCubeHalf * grow);
+        addBoxEdges(&lines, center, kBoxHalf * grow, kBoxColor);
+        const Mat4 model = in.worldToContainer * Mat4::translation(center) *
+                           Mat4::rotationY(age * 0.8f) * Mat4::rotationX(age * 0.5f) *
+                           Mat4::scale(kCubeHalf * grow);
         out->draws.push_back({Draw::Mesh::Cube, model, {1.0f, 1.0f, 1.0f, 0.0f}});
     }
 }
 
-void PackUniforms(const EyeViews& eyes, const SceneDraws& scene, std::span<uint8_t> out)
+void packUniforms(const EyeViews& eyes, const SceneDraws& scene, std::span<uint8_t> out)
 {
     assert(out.size() >= kUniformBufferSize);
     std::fill(out.begin(), out.end(), uint8_t{0});
@@ -194,7 +194,7 @@ void PackUniforms(const EyeViews& eyes, const SceneDraws& scene, std::span<uint8
             u.model.m = draw.model.m;
             u.tint.v = draw.tint;
             // Uniforms is trivially copyable, laid out like the WGSL struct (shader_types.h).
-            std::memcpy(out.data() + UniformOffset(eye, i), &u, sizeof(u));
+            std::memcpy(out.data() + uniformOffset(eye, i), &u, sizeof(u));
         }
     }
 }

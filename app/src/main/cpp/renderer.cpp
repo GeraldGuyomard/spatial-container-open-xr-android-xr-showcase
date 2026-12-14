@@ -34,7 +34,7 @@ namespace
 {
 
 template <typename T>
-bool LoadXrFunction(XrInstance instance, const char* name, T* function)
+bool loadXrFunction(XrInstance instance, const char* name, T* function)
 {
     if (XR_FAILED(xrGetInstanceProcAddr(instance, name,
                                         reinterpret_cast<PFN_xrVoidFunction*>(function))))
@@ -45,7 +45,7 @@ bool LoadXrFunction(XrInstance instance, const char* name, T* function)
     return true;
 }
 
-wgpu::Buffer CreateBuffer(const wgpu::Device& device, wgpu::BufferUsage usage, const void* data,
+wgpu::Buffer createBuffer(const wgpu::Device& device, wgpu::BufferUsage usage, const void* data,
                           uint64_t size)
 {
     wgpu::BufferDescriptor descriptor{};
@@ -58,12 +58,12 @@ wgpu::Buffer CreateBuffer(const wgpu::Device& device, wgpu::BufferUsage usage, c
 
 }  // namespace
 
-bool Renderer::Initialize(XrInstance instance, XrSystemId systemId)
+bool Renderer::initialize(XrInstance instance, XrSystemId systemId)
 {
     PFN_xrGetOpenGLESGraphicsRequirementsKHR getRequirements = nullptr;
-    if (!LoadXrFunction(instance, "xrGetOpenGLESGraphicsRequirementsKHR", &getRequirements) ||
-        !LoadXrFunction(instance, "xrCreateSwapchainAndroidSurfaceKHR",
-                        &xrCreateSwapchainAndroidSurfaceKHR_))
+    if (!loadXrFunction(instance, "xrGetOpenGLESGraphicsRequirementsKHR", &getRequirements) ||
+        !loadXrFunction(instance, "xrCreateSwapchainAndroidSurfaceKHR",
+                        &_xrCreateSwapchainAndroidSurfaceKHR))
     {
         return false;
     }
@@ -74,19 +74,19 @@ bool Renderer::Initialize(XrInstance instance, XrSystemId systemId)
         LOGE("xrGetOpenGLESGraphicsRequirementsKHR failed");
         return false;
     }
-    if (!CreateEglContext() || !InitializeDawn()) return false;
-    binding_.display = eglDisplay_.get();
-    binding_.config = eglConfig_;
-    binding_.context = eglContext_.get();
+    if (!createEglContext() || !initializeDawn()) return false;
+    _binding.display = _eglDisplay.get();
+    _binding.config = _eglConfig;
+    _binding.context = _eglContext.get();
     return true;
 }
 
-bool Renderer::CreateEglContext()
+bool Renderer::createEglContext()
 {
     const EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (display == EGL_NO_DISPLAY || eglInitialize(display, nullptr, nullptr) == EGL_FALSE)
         return false;
-    eglDisplay_ = EglDisplayPtr(display);
+    _eglDisplay = EglDisplayPtr(display);
 
     const std::array<EGLint, 13> configAttribs{EGL_RENDERABLE_TYPE,
                                                EGL_OPENGL_ES3_BIT,
@@ -102,21 +102,21 @@ bool Renderer::CreateEglContext()
                                                8,
                                                EGL_NONE};
     EGLint numConfigs = 0;
-    if (eglChooseConfig(display, configAttribs.data(), &eglConfig_, 1, &numConfigs) == EGL_FALSE ||
+    if (eglChooseConfig(display, configAttribs.data(), &_eglConfig, 1, &numConfigs) == EGL_FALSE ||
         numConfigs == 0)
     {
         LOGE("eglChooseConfig failed");
         return false;
     }
     const std::array<EGLint, 3> contextAttribs{EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
-    eglContext_ = EglContextPtr(
-            eglCreateContext(display, eglConfig_, EGL_NO_CONTEXT, contextAttribs.data()),
+    _eglContext = EglContextPtr(
+            eglCreateContext(display, _eglConfig, EGL_NO_CONTEXT, contextAttribs.data()),
             EglContextDeleter{display});
     const std::array<EGLint, 5> surfaceAttribs{EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
-    eglSurface_ = EglSurfacePtr(eglCreatePbufferSurface(display, eglConfig_, surfaceAttribs.data()),
+    _eglSurface = EglSurfacePtr(eglCreatePbufferSurface(display, _eglConfig, surfaceAttribs.data()),
                                 EglSurfaceDeleter{display});
-    if (eglContext_ == nullptr || eglSurface_ == nullptr ||
-        eglMakeCurrent(display, eglSurface_.get(), eglSurface_.get(), eglContext_.get()) ==
+    if (_eglContext == nullptr || _eglSurface == nullptr ||
+        eglMakeCurrent(display, _eglSurface.get(), _eglSurface.get(), _eglContext.get()) ==
                 EGL_FALSE)
     {
         LOGE("Failed to create the EGL context for the session binding");
@@ -125,14 +125,14 @@ bool Renderer::CreateEglContext()
     return true;
 }
 
-bool Renderer::InitializeDawn()
+bool Renderer::initializeDawn()
 {
     static constexpr auto kTimedWaitAny = wgpu::InstanceFeatureName::TimedWaitAny;
     wgpu::InstanceDescriptor instanceDescriptor{};
     instanceDescriptor.requiredFeatureCount = 1;
     instanceDescriptor.requiredFeatures = &kTimedWaitAny;
-    instance_ = wgpu::CreateInstance(&instanceDescriptor);
-    if (instance_ == nullptr)
+    _instance = wgpu::CreateInstance(&instanceDescriptor);
+    if (_instance == nullptr)
     {
         LOGE("wgpu::CreateInstance failed");
         return false;
@@ -140,8 +140,8 @@ bool Renderer::InitializeDawn()
 
     wgpu::RequestAdapterOptions adapterOptions{};
     adapterOptions.backendType = wgpu::BackendType::Vulkan;
-    instance_.WaitAny(
-            instance_.RequestAdapter(&adapterOptions, wgpu::CallbackMode::WaitAnyOnly,
+    _instance.WaitAny(
+            _instance.RequestAdapter(&adapterOptions, wgpu::CallbackMode::WaitAnyOnly,
                                      [this](wgpu::RequestAdapterStatus status,
                                             wgpu::Adapter adapter, wgpu::StringView message)
                                      {
@@ -151,13 +151,13 @@ bool Renderer::InitializeDawn()
                                                   std::string(message).c_str());
                                              return;
                                          }
-                                         adapter_ = std::move(adapter);
+                                         _adapter = std::move(adapter);
                                      }),
             UINT64_MAX);
-    if (adapter_ == nullptr) return false;
+    if (_adapter == nullptr) return false;
 
     wgpu::AdapterInfo info;
-    adapter_.GetInfo(&info);
+    _adapter.GetInfo(&info);
     LOGI("WebGPU adapter: %s", std::string(info.device).c_str());
 
     wgpu::DeviceDescriptor deviceDescriptor{};
@@ -175,7 +175,7 @@ bool Renderer::InitializeDawn()
             {
                 LOGE("WebGPU error (%d): %s", static_cast<int>(type), std::string(message).c_str());
             });
-    instance_.WaitAny(adapter_.RequestDevice(&deviceDescriptor, wgpu::CallbackMode::WaitAnyOnly,
+    _instance.WaitAny(_adapter.RequestDevice(&deviceDescriptor, wgpu::CallbackMode::WaitAnyOnly,
                                              [this](wgpu::RequestDeviceStatus status,
                                                     wgpu::Device device, wgpu::StringView message)
                                              {
@@ -185,19 +185,19 @@ bool Renderer::InitializeDawn()
                                                           std::string(message).c_str());
                                                      return;
                                                  }
-                                                 device_ = std::move(device);
+                                                 _device = std::move(device);
                                              }),
                       UINT64_MAX);
-    if (device_ == nullptr) return false;
-    queue_ = device_.GetQueue();
+    if (_device == nullptr) return false;
+    _queue = _device.GetQueue();
 
     std::vector<Vertex> cubeVertices;
     std::vector<uint16_t> cubeIndices;
-    BuildCube(&cubeVertices, &cubeIndices);
-    cubeIndexCount_ = static_cast<uint32_t>(cubeIndices.size());
-    cubeVertexBuffer_ = CreateBuffer(device_, wgpu::BufferUsage::Vertex, cubeVertices.data(),
+    buildCube(&cubeVertices, &cubeIndices);
+    _cubeIndexCount = static_cast<uint32_t>(cubeIndices.size());
+    _cubeVertexBuffer = createBuffer(_device, wgpu::BufferUsage::Vertex, cubeVertices.data(),
                                      cubeVertices.size() * sizeof(Vertex));
-    cubeIndexBuffer_ = CreateBuffer(device_, wgpu::BufferUsage::Index, cubeIndices.data(),
+    _cubeIndexBuffer = createBuffer(_device, wgpu::BufferUsage::Index, cubeIndices.data(),
                                     cubeIndices.size() * sizeof(uint16_t));
 
     wgpu::BindGroupLayoutEntry layoutEntry{};
@@ -209,30 +209,30 @@ bool Renderer::InitializeDawn()
     wgpu::BindGroupLayoutDescriptor layoutDescriptor{};
     layoutDescriptor.entryCount = 1;
     layoutDescriptor.entries = &layoutEntry;
-    bindGroupLayout_ = device_.CreateBindGroupLayout(&layoutDescriptor);
+    _bindGroupLayout = _device.CreateBindGroupLayout(&layoutDescriptor);
     return true;
 }
 
-std::unique_ptr<RenderTarget> Renderer::CreateTarget()
+std::unique_ptr<RenderTarget> Renderer::createTarget()
 {
     return std::make_unique<RenderTarget>(*this);
 }
 
-void Renderer::EnsurePipelines(wgpu::TextureFormat format)
+void Renderer::ensurePipelines(wgpu::TextureFormat format)
 {
-    if (format == surfaceFormat_ && litPipeline_ != nullptr) return;
-    surfaceFormat_ = format;
+    if (format == _surfaceFormat && _litPipeline != nullptr) return;
+    _surfaceFormat = format;
 
     wgpu::ShaderSourceWGSL wgsl{};
     wgsl.code = kSceneWgsl;
     wgpu::ShaderModuleDescriptor shaderDescriptor{};
     shaderDescriptor.nextInChain = &wgsl;
-    wgpu::ShaderModule shader = device_.CreateShaderModule(&shaderDescriptor);
+    wgpu::ShaderModule shader = _device.CreateShaderModule(&shaderDescriptor);
 
     wgpu::PipelineLayoutDescriptor pipelineLayoutDescriptor{};
     pipelineLayoutDescriptor.bindGroupLayoutCount = 1;
-    pipelineLayoutDescriptor.bindGroupLayouts = &bindGroupLayout_;
-    wgpu::PipelineLayout pipelineLayout = device_.CreatePipelineLayout(&pipelineLayoutDescriptor);
+    pipelineLayoutDescriptor.bindGroupLayouts = &_bindGroupLayout;
+    wgpu::PipelineLayout pipelineLayout = _device.CreatePipelineLayout(&pipelineLayoutDescriptor);
 
     // Shader locations 0, 1, 2: position, normal, colour.
     constexpr std::array<uint64_t, 3> kOffsets{offsetof(Vertex, position), offsetof(Vertex, normal),
@@ -250,7 +250,7 @@ void Renderer::EnsurePipelines(wgpu::TextureFormat format)
     vertexLayout.attributes = attributes.data();
 
     wgpu::ColorTargetState colorTarget{};
-    colorTarget.format = surfaceFormat_;
+    colorTarget.format = _surfaceFormat;
 
     wgpu::DepthStencilState depthStencil{};
     depthStencil.format = wgpu::TextureFormat::Depth24Plus;
@@ -277,40 +277,40 @@ void Renderer::EnsurePipelines(wgpu::TextureFormat format)
                                                 ? wgpu::CullMode::Back
                                                 : wgpu::CullMode::None;
         descriptor.depthStencil = &depthStencil;
-        return device_.CreateRenderPipeline(&descriptor);
+        return _device.CreateRenderPipeline(&descriptor);
     };
-    litPipeline_ = create("fs_lit", wgpu::PrimitiveTopology::TriangleList);
-    linePipeline_ = create("fs_unlit", wgpu::PrimitiveTopology::LineList);
+    _litPipeline = create("fs_lit", wgpu::PrimitiveTopology::TriangleList);
+    _linePipeline = create("fs_unlit", wgpu::PrimitiveTopology::LineList);
 }
 
-RenderTarget::RenderTarget(Renderer& renderer) : r_(renderer)
+RenderTarget::RenderTarget(Renderer& renderer) : _renderer(renderer)
 {
     // One uniform buffer and line buffer per target: each container is drawn with its own
     // transforms and lines.
-    uniformBuffer_ =
-            CreateBuffer(r_.device_, wgpu::BufferUsage::Uniform, nullptr, kUniformBufferSize);
-    lineBuffer_ = CreateBuffer(r_.device_, wgpu::BufferUsage::Vertex, nullptr,
+    _uniformBuffer = createBuffer(_renderer._device, wgpu::BufferUsage::Uniform, nullptr,
+                                  kUniformBufferSize);
+    _lineBuffer = createBuffer(_renderer._device, wgpu::BufferUsage::Vertex, nullptr,
                                kMaxLineVertices * sizeof(Vertex));
     wgpu::BindGroupEntry entry{};
     entry.binding = 0;
-    entry.buffer = uniformBuffer_;
+    entry.buffer = _uniformBuffer;
     entry.size = sizeof(Uniforms);
     wgpu::BindGroupDescriptor bindGroupDescriptor{};
-    bindGroupDescriptor.layout = r_.bindGroupLayout_;
+    bindGroupDescriptor.layout = _renderer._bindGroupLayout;
     bindGroupDescriptor.entryCount = 1;
     bindGroupDescriptor.entries = &entry;
-    bindGroup_ = r_.device_.CreateBindGroup(&bindGroupDescriptor);
+    _bindGroup = _renderer._device.CreateBindGroup(&bindGroupDescriptor);
 }
 
-bool RenderTarget::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight)
+bool RenderTarget::ensureSwapchains(XrSession session, uint32_t eyeWidth, uint32_t eyeHeight)
 {
-    if (swapchain_ && eyeWidth == eyeWidth_ && eyeHeight == eyeHeight_)
+    if (_swapchain && eyeWidth == _eyeWidth && eyeHeight == _eyeHeight)
     {
         return true;
     }
-    DestroySwapchains();
-    if (swapchainFailed_) return false;
-    swapchainFailed_ = true;  // Cleared on success, so a failure is not retried every frame.
+    destroySwapchains();
+    if (_swapchainFailed) return false;
+    _swapchainFailed = true;  // Cleared on success, so a failure is not retried every frame.
 
     // Both eyes share one surface, side by side. The surface's producer (Dawn) defines the
     // image format, so the runtime requires the format-related fields to be zero.
@@ -320,67 +320,67 @@ bool RenderTarget::EnsureSwapchains(XrSession session, uint32_t eyeWidth, uint32
     createInfo.height = eyeHeight;
     XrSwapchain swapchain = XR_NULL_HANDLE;
     jobject surface = nullptr;
-    const XrResult result =
-            r_.xrCreateSwapchainAndroidSurfaceKHR_(session, &createInfo, &swapchain, &surface);
+    const XrResult result = _renderer._xrCreateSwapchainAndroidSurfaceKHR(session, &createInfo,
+                                                                          &swapchain, &surface);
     if (XR_FAILED(result))
     {
         LOGE("xrCreateSwapchainAndroidSurfaceKHR failed: %d", result);
         return false;
     }
-    swapchain_ = XrSwapchainPtr(swapchain);
+    _swapchain = XrSwapchainPtr(swapchain);
     JNIEnv* env = nullptr;
-    r_.vm_->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);  // Attached by XrApp.
-    surfaceRef_ = GlobalRefPtr(env->NewGlobalRef(surface), GlobalRefDeleter{r_.vm_});
+    _renderer._vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6);  // Attached by XrApp.
+    _surfaceRef = GlobalRefPtr(env->NewGlobalRef(surface), GlobalRefDeleter{_renderer._vm});
 
-    if (!ConfigureSurface(ANativeWindowPtr(ANativeWindow_fromSurface(env, surfaceRef_.get())),
+    if (!configureSurface(ANativeWindowPtr(ANativeWindow_fromSurface(env, _surfaceRef.get())),
                           createInfo.width, createInfo.height))
     {
         return false;
     }
 
-    eyeWidth_ = eyeWidth;
-    eyeHeight_ = eyeHeight;
-    swapchainFailed_ = false;
+    _eyeWidth = eyeWidth;
+    _eyeHeight = eyeHeight;
+    _swapchainFailed = false;
     LOGI("Surface swapchain %ux%u per eye (no layer depth)", eyeWidth, eyeHeight);
     return true;
 }
 
-void RenderTarget::DestroySwapchains()
+void RenderTarget::destroySwapchains()
 {
-    ReleaseSurface();
-    swapchain_.reset();
-    surfaceRef_.reset();
-    eyeWidth_ = eyeHeight_ = 0;
+    releaseSurface();
+    _swapchain.reset();
+    _surfaceRef.reset();
+    _eyeWidth = _eyeHeight = 0;
 }
 
-bool RenderTarget::ConfigureSurface(ANativeWindowPtr window, uint32_t width, uint32_t height)
+bool RenderTarget::configureSurface(ANativeWindowPtr window, uint32_t width, uint32_t height)
 {
-    ReleaseSurface();
+    releaseSurface();
     if (window == nullptr)
     {
         LOGE("ANativeWindow_fromSurface failed");
         return false;
     }
-    window_ = std::move(window);
+    _window = std::move(window);
 
     wgpu::SurfaceSourceAndroidNativeWindow source{};
-    source.window = window_.get();
+    source.window = _window.get();
     wgpu::SurfaceDescriptor surfaceDescriptor{};
     surfaceDescriptor.nextInChain = &source;
-    surface_ = r_.instance_.CreateSurface(&surfaceDescriptor);
-    if (surface_ == nullptr)
+    _surface = _renderer._instance.CreateSurface(&surfaceDescriptor);
+    if (_surface == nullptr)
     {
         LOGE("Failed to create the WebGPU surface");
-        ReleaseSurface();
+        releaseSurface();
         return false;
     }
 
     wgpu::SurfaceCapabilities capabilities;
-    surface_.GetCapabilities(r_.adapter_, &capabilities);
+    _surface.GetCapabilities(_renderer._adapter, &capabilities);
     if (capabilities.formatCount == 0)
     {
         LOGE("Surface reports no formats");
-        ReleaseSurface();
+        releaseSurface();
         return false;
     }
     const wgpu::TextureFormat format = capabilities.formats[0];
@@ -394,55 +394,56 @@ bool RenderTarget::ConfigureSurface(ANativeWindowPtr window, uint32_t width, uin
     }
 
     wgpu::SurfaceConfiguration config{};
-    config.device = r_.device_;
+    config.device = _renderer._device;
     config.format = format;
     config.width = width;
     config.height = height;
     config.alphaMode = alphaMode;
     config.presentMode = wgpu::PresentMode::Fifo;
-    surface_.Configure(&config);
+    _surface.Configure(&config);
     LOGI("Surface configured %ux%u, format %d, alpha mode %d", width, height,
          static_cast<int>(format), static_cast<int>(alphaMode));
 
-    r_.EnsurePipelines(format);  // Shared by all targets.
+    _renderer.ensurePipelines(format);  // Shared by all targets.
 
     wgpu::TextureDescriptor depthDescriptor{};
     depthDescriptor.size = {width, height, 1};
     depthDescriptor.format = wgpu::TextureFormat::Depth24Plus;
     depthDescriptor.usage = wgpu::TextureUsage::RenderAttachment;
-    depthTexture_ = r_.device_.CreateTexture(&depthDescriptor);
+    _depthTexture = _renderer._device.CreateTexture(&depthDescriptor);
     return true;
 }
 
-void RenderTarget::ReleaseSurface()
+void RenderTarget::releaseSurface()
 {
-    if (surface_ != nullptr)
+    if (_surface != nullptr)
     {
-        surface_.Unconfigure();
-        surface_ = nullptr;
+        _surface.Unconfigure();
+        _surface = nullptr;
     }
-    depthTexture_ = nullptr;
-    window_.reset();
+    _depthTexture = nullptr;
+    _window.reset();
 }
 
-bool RenderTarget::Render(const EyeViews& eyes, const SceneDraws& scene,
+bool RenderTarget::render(const EyeViews& eyes, const SceneDraws& scene,
                           std::array<XrCompositionLayerProjectionView, 2>& views)
 {
-    if (surface_ == nullptr) return false;
+    if (_surface == nullptr) return false;
 
     std::vector<uint8_t> uniformData(kUniformBufferSize);
-    PackUniforms(eyes, scene, uniformData);
-    r_.queue_.WriteBuffer(uniformBuffer_, 0, uniformData.data(), uniformData.size());
+    packUniforms(eyes, scene, uniformData);
+    _renderer._queue.WriteBuffer(_uniformBuffer, 0, uniformData.data(), uniformData.size());
     const auto lineCount =
             static_cast<uint32_t>(std::min<size_t>(scene.lines.size(), kMaxLineVertices));
     if (lineCount > 0)
     {
-        r_.queue_.WriteBuffer(lineBuffer_, 0, scene.lines.data(), lineCount * sizeof(Vertex));
+        _renderer._queue.WriteBuffer(_lineBuffer, 0, scene.lines.data(),
+                                     lineCount * sizeof(Vertex));
     }
     const auto drawCount = static_cast<uint32_t>(std::min<size_t>(scene.draws.size(), kMaxDraws));
 
     wgpu::SurfaceTexture surfaceTexture;
-    surface_.GetCurrentTexture(&surfaceTexture);
+    _surface.GetCurrentTexture(&surfaceTexture);
     if (surfaceTexture.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessOptimal &&
         surfaceTexture.status != wgpu::SurfaceGetCurrentTextureStatus::SuccessSuboptimal)
     {
@@ -456,7 +457,7 @@ bool RenderTarget::Render(const EyeViews& eyes, const SceneDraws& scene,
     colorAttachment.storeOp = wgpu::StoreOp::Store;
     colorAttachment.clearValue = {0, 0, 0, 0};  // Transparent around the content.
     wgpu::RenderPassDepthStencilAttachment depthAttachment{};
-    depthAttachment.view = depthTexture_.CreateView();
+    depthAttachment.view = _depthTexture.CreateView();
     depthAttachment.depthLoadOp = wgpu::LoadOp::Clear;
     depthAttachment.depthStoreOp = wgpu::StoreOp::Discard;
     depthAttachment.depthClearValue = 1.0f;
@@ -465,7 +466,7 @@ bool RenderTarget::Render(const EyeViews& eyes, const SceneDraws& scene,
     passDescriptor.colorAttachments = &colorAttachment;
     passDescriptor.depthStencilAttachment = &depthAttachment;
 
-    wgpu::CommandEncoder encoder = r_.device_.CreateCommandEncoder();
+    wgpu::CommandEncoder encoder = _renderer._device.CreateCommandEncoder();
     wgpu::RenderPassEncoder pass = encoder.BeginRenderPass(&passDescriptor);
     for (uint32_t eye = 0; eye < 2; ++eye)
     {
@@ -479,33 +480,33 @@ bool RenderTarget::Render(const EyeViews& eyes, const SceneDraws& scene,
         for (uint32_t i = 0; i < drawCount; ++i)
         {
             const Draw& draw = scene.draws[i];
-            const uint32_t offset = UniformOffset(eye, i);
+            const uint32_t offset = uniformOffset(eye, i);
             if (draw.mesh == Draw::Mesh::Lines)
             {
                 if (lineCount == 0) continue;
-                pass.SetPipeline(r_.linePipeline_);
-                pass.SetBindGroup(0, bindGroup_, 1, &offset);
-                pass.SetVertexBuffer(0, lineBuffer_);
+                pass.SetPipeline(_renderer._linePipeline);
+                pass.SetBindGroup(0, _bindGroup, 1, &offset);
+                pass.SetVertexBuffer(0, _lineBuffer);
                 pass.Draw(lineCount);
             }
             else
             {
-                pass.SetPipeline(r_.litPipeline_);
-                pass.SetBindGroup(0, bindGroup_, 1, &offset);
-                pass.SetVertexBuffer(0, r_.cubeVertexBuffer_);
-                pass.SetIndexBuffer(r_.cubeIndexBuffer_, wgpu::IndexFormat::Uint16);
-                pass.DrawIndexed(r_.cubeIndexCount_);
+                pass.SetPipeline(_renderer._litPipeline);
+                pass.SetBindGroup(0, _bindGroup, 1, &offset);
+                pass.SetVertexBuffer(0, _renderer._cubeVertexBuffer);
+                pass.SetIndexBuffer(_renderer._cubeIndexBuffer, wgpu::IndexFormat::Uint16);
+                pass.DrawIndexed(_renderer._cubeIndexCount);
             }
         }
     }
     pass.End();
     wgpu::CommandBuffer commands = encoder.Finish();
-    r_.queue_.Submit(1, &commands);
-    surface_.Present();
+    _renderer._queue.Submit(1, &commands);
+    _surface.Present();
 
     for (uint32_t eye = 0; eye < 2; ++eye)
     {
-        views[eye].subImage.swapchain = swapchain_.get();
+        views[eye].subImage.swapchain = _swapchain.get();
         views[eye].subImage.imageRect.offset = {static_cast<int32_t>(eyes[eye].viewportX), 0};
         views[eye].subImage.imageRect.extent = {static_cast<int32_t>(eyes[eye].viewportWidth),
                                                 static_cast<int32_t>(eyes[eye].viewportHeight)};
