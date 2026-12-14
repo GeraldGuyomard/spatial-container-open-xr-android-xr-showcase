@@ -27,16 +27,25 @@ Everything is drawn in a fixed world space (a `LOCAL` reference space) and locat
 container's space each frame, so moving the container doesn't move the planes or the cubes. Volume
 clipping is off, so content shows beyond the container's box.
 
-Behaviour on the XREAL Aura, the test device:
+Compose XR panels and the container occlude each other correctly by depth on the XREAL Aura, the
+test device: a panel in front of the container hides the content behind it.
 
-- **A bounded container appears with its bottom at eye level.** OpenXR can't choose where a
-  container appears, so planes below your line of sight stay hidden until you drag the container
-  down. Immersive mode avoids this.
-- **The container's system handle competes with the pinch.** While the bounded container overlaps
-  where you point, the system takes the gesture for its handle, and the ray only shows once the
-  container is moved aside. Immersive mode has no handle.
-- **Compose XR panels and the container occlude each other correctly** by depth: a panel in front
-  of the container hides the content behind it.
+## Limitations of bounded containers
+
+Two limitations of bounded mode, seen on the XREAL Aura, are why the app offers immersive mode:
+
+- **The app can't position the container.** `XrSpatialContainerCreateInfoEXT` only takes a
+  suggested size (`suggestedBounds`), with no pose, and no OpenXR call moves the container
+  afterwards: the system places it and only the user can move it. On the Aura it appears with its
+  bottom at eye level, so planes below your line of sight stay hidden until you drag the container
+  down by its handle.
+- **The system handles collide with the app's own gestures.** A bounded container comes with
+  system handles to move and resize it, and no OpenXR call turns them off. Where the container
+  overlaps the area you point at, the system takes the pinch for its handles: the app's ray and hit
+  marker don't show and pinch-to-place doesn't work until the container is moved aside.
+
+Immersive mode has neither problem: it has no bounds and no handles, and content shows all around
+you.
 
 ## Requirements
 
