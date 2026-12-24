@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <span>
 #include <string>
@@ -638,20 +639,28 @@ void XrApp::_updateInteraction(XrTime time)
     }
     if (_sceneMesh != nullptr)
     {
+        static const std::vector<Plane> kNoPlanes;
+        const auto start = std::chrono::steady_clock::now();
         XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
         if (XR_SUCCEEDED(xrLocateSpace(_viewSpace.get(), _worldSpace.get(), time, &head)) &&
             (head.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0)
         {
-            static const std::vector<Plane> kNoPlanes;
-            const uint64_t generation = _sceneMesh->generation();
-            _sceneMesh->update(_worldSpace.get(), head.pose.position, time,
-                               _planeTracker != nullptr ? _planeTracker->planes() : kNoPlanes);
-            if (_sceneMesh->generation() != generation ||
-                _sceneMesh->stats().state != _meshStats.state)
-            {
-                std::lock_guard<std::mutex> lock(_meshStatsMutex);
-                _meshStats = _sceneMesh->stats();
-            }
+            _sceneMesh->request(_worldSpace.get(), head.pose.position, time,
+                                _planeTracker != nullptr ? _planeTracker->planes() : kNoPlanes);
+        }
+        _meshData = _sceneMesh->latest();
+        const SceneMeshStats stats = _sceneMesh->stats();
+        if (stats.generation != _meshStats.generation || stats.state != _meshStats.state)
+        {
+            std::lock_guard<std::mutex> lock(_meshStatsMutex);
+            _meshStats = stats;
+        }
+        if (!_loggedMeshHandoff && _meshData != nullptr)
+        {
+            LOGI("Scene mesh hand-off on the render thread: %.3f ms (request + latest + stats)",
+                 std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start)
+                         .count());
+            _loggedMeshHandoff = true;
         }
     }
     const bool exitPressed = _updateExitButton(time);
@@ -806,10 +815,10 @@ SceneInput XrApp::_buildSceneInput(float timeSeconds) const
     }
     for (const PlacedCube& cube : _placed)
         input.cubes.push_back({cube.base, _seconds(cube.placedAt)});
-    if (_sceneMesh != nullptr)
+    if (_meshData != nullptr)
     {
-        input.mesh = {_meshVisible, _sceneMesh->generation(), _sceneMesh->positions(),
-                      _sceneMesh->lineIndices()};
+        input.mesh = {_meshVisible, _meshData->generation, _meshData->vertices,
+                      _meshData->lineIndices};
     }
     if (_exitButton.visible)
     {

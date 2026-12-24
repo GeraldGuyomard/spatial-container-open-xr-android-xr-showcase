@@ -137,6 +137,7 @@ private:
     wgpu::Buffer _meshIndexBuffer;
     uint32_t _meshIndexCount = 0;
     uint64_t _meshGeneration = 0;
+    bool _loggedMeshUpload = false;
     GlobalRefPtr _surfaceRef;  // The swapchain's Java Surface.
     XrSwapchainPtr _swapchain;
     ANativeWindowPtr _window;

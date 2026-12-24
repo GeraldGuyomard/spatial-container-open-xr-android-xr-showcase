@@ -153,6 +153,7 @@ private:
     bool _hasPlaneTracking = false;
     bool _hasPlaneSubsumedBy = false;  // XR_ANDROID_spatial_component_subsumed_by.
     bool _hasSceneMeshing = false;
+    bool _loggedMeshHandoff = false;
     XrTime _startTime = 0;
 
     // Container state, from the runtime's events.
@@ -189,6 +190,8 @@ private:
     XrSpacePtr _viewSpace;  // The head, to turn the exit button toward it.
     std::unique_ptr<PlaneTracker> _planeTracker;
     std::unique_ptr<SceneMeshTracker> _sceneMesh;
+    // The wireframe drawn this frame, kept alive while the frame uses it.
+    std::shared_ptr<const SceneMeshData> _meshData;
     std::unique_ptr<HandInput> _handInput;
     XrSpatialContainerPtr _container;
     XrSpacePtr _containerSpace;

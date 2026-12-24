@@ -100,15 +100,15 @@ public:
     std::array<XrVector3f, 4> corners{};  // In order around the square.
 };
 
-// The scene mesh's wireframe in world space, owned by SceneMeshTracker. `generation` changes
-// whenever the data does.
+// The scene mesh's wireframe in world space, viewing a SceneMeshData that XrApp keeps alive for
+// the frame. `generation` changes whenever the data does.
 class SceneMeshView
 {
 public:
     bool visible = false;
     uint64_t generation = 0;
-    std::span<const XrVector3f> positions;
-    std::span<const uint32_t> lineIndices;  // Line list.
+    std::span<const Vertex> vertices;
+    std::span<const uint32_t> lineIndices;  // Line list into vertices.
 };
 
 // The scene mesh's colour: lime, unlike the planes (cyan, magenta), markers and buttons.

@@ -19,22 +19,29 @@
 // The environment mesh the runtime reconstructs (XR_ANDROID_scene_meshing), as a wireframe in
 // world space, with figures to judge how coarse and how precise it is.
 //
-// The runtime splits the mesh into submeshes, each with a UUID and a lastUpdatedTime. Every
-// kSnapshotInterval the tracker snapshots a box around the head and compares the submesh states
-// with its cache: new UUIDs and newer lastUpdatedTimes are fetched, UUIDs missing although their
-// box is inside the snapshot box are dropped, and the rest is kept. Any change bumps generation(),
-// which tells the renderer to upload the wireframe again.
+// The runtime splits the mesh into submeshes, each with a UUID and a lastUpdatedTime. Twice a
+// second, a worker thread snapshots a box around the head and compares the submesh states with
+// its cache: new UUIDs and newer lastUpdatedTimes are fetched, UUIDs missing although their box
+// is inside the snapshot box are dropped, and the rest is kept. Any change publishes a new
+// SceneMeshData with a higher generation, which tells the renderer to upload the wireframe again.
+//
+// Threads: the render thread calls request() and latest(); the UI thread may call stats(). Every
+// OpenXR meshing call and all the geometry run on the worker. WebGPU is never touched here.
 
 #include <openxr/openxr.h>
 
 #include <array>
+#include <condition_variable>
 #include <cstdint>
 #include <map>
-#include <span>
+#include <memory>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 #include "handle_ptr.h"
 #include "plane_tracker.h"
+#include "scene.h"
 
 class SceneMeshStats
 {
@@ -53,7 +60,17 @@ public:
     uint32_t planeFitSamples = 0;
     float planeFitRms = 0.0f;
     float planeFitMax = 0.0f;
-    float updateMilliseconds = 0.0f;  // Duration of the last snapshot that changed the mesh.
+    float updateMilliseconds = 0.0f;  // Worker time of the last snapshot that changed the mesh.
+};
+
+// One published wireframe, in world space. Immutable once published: the render thread keeps
+// it for as long as it draws it.
+class SceneMeshData
+{
+public:
+    uint64_t generation = 0;
+    std::vector<Vertex> vertices;       // White: the draw's tint gives the colour.
+    std::vector<uint32_t> lineIndices;  // Line list into vertices.
 };
 
 class SceneMeshTracker
@@ -62,22 +79,22 @@ public:
     SceneMeshTracker() = default;
     SceneMeshTracker(const SceneMeshTracker&) = delete;
     SceneMeshTracker& operator=(const SceneMeshTracker&) = delete;
+    // Stops and joins the worker before the tracker handle goes.
+    ~SceneMeshTracker();
 
-    // Loads the functions and creates the meshing tracker. Returns false (and logs why) if the
-    // system can't mesh, or without the SCENE_UNDERSTANDING_FINE permission.
+    // Loads the functions, creates the meshing tracker and starts the worker. Returns false (and
+    // logs why) if the system can't mesh, or without the SCENE_UNDERSTANDING_FINE permission.
     bool initialize(XrInstance instance, XrSystemId systemId, XrSession session);
 
-    // Snapshots a box around `head` in `worldSpace`, at most every kSnapshotInterval, and updates
-    // the wireframe if a submesh changed. `planes` feed the precision figures.
-    void update(XrSpace worldSpace, const XrVector3f& head, XrTime time,
-                const std::vector<Plane>& planes);
+    // Render thread, every frame: the latest head position, display time and planes for the
+    // next snapshot. Replaces a request the worker hasn't taken yet; never waits for the worker.
+    void request(XrSpace worldSpace, const XrVector3f& head, XrTime time,
+                 const std::vector<Plane>& planes);
 
-    // Bumped on every change of the wireframe.
-    uint64_t generation() const { return _stats.generation; }
-    // The wireframe in world space: vertex positions and a line list of indices into them.
-    std::span<const XrVector3f> positions() const { return _positions; }
-    std::span<const uint32_t> lineIndices() const { return _lineIndices; }
-    const SceneMeshStats& stats() const { return _stats; }
+    // The last published wireframe, or null before the first one.
+    std::shared_ptr<const SceneMeshData> latest() const;
+    // The current state and figures; safe from any thread.
+    SceneMeshStats stats() const;
 
 private:
     using Uuid = std::array<uint8_t, XR_UUID_SIZE>;
@@ -92,21 +109,46 @@ private:
         std::vector<uint32_t> triangleIndices;
     };
 
+    class Request
+    {
+    public:
+        XrSpace worldSpace = XR_NULL_HANDLE;
+        XrVector3f head{};
+        XrTime time = 0;
+        std::vector<Plane> planes;
+    };
+
+    // Worker thread.
+    void _run();
+    // Takes one snapshot for `request` and publishes the result if the mesh or its state changed.
+    void _snapshot(const Request& request);
     // Fetches the data of the submeshes in `states` from `snapshot` into the cache. Returns false
     // on failure.
     bool _fetch(XrSceneMeshSnapshotANDROID snapshot,
                 const std::vector<XrSceneSubmeshStateANDROID>& states);
-    // Rebuilds the wireframe and the figures from the cache.
-    void _rebuild(const std::vector<Plane>& planes);
+    // Builds the wireframe and the figures from the cache.
+    std::shared_ptr<SceneMeshData> _rebuild(const std::vector<Plane>& planes);
+    void _publish(std::shared_ptr<const SceneMeshData> data);
 
+    // Worker only.
     bool _failed = false;  // ERROR tracking state: meshing stops.
     bool _loggedSpace = false;
-    XrTime _lastSnapshotTime = 0;
     std::map<Uuid, Submesh> _submeshes;
-    std::vector<XrVector3f> _positions;
-    std::vector<uint32_t> _lineIndices;
-    SceneMeshStats _stats{};
+    SceneMeshStats _workerStats{};
 
+    // Render thread -> worker.
+    std::mutex _requestMutex;
+    std::condition_variable _requestChanged;
+    Request _request{};
+    bool _hasRequest = false;
+    bool _stop = false;
+
+    // Worker -> render and UI threads.
+    mutable std::mutex _publishMutex;
+    std::shared_ptr<const SceneMeshData> _published;
+    SceneMeshStats _publishedStats{};
+
+    std::thread _worker;
     XrSceneMeshingTrackerPtr _tracker;
     PFN_xrEnumerateSupportedSemanticLabelSetsANDROID _xrEnumerateSupportedSemanticLabelSetsANDROID =
             nullptr;

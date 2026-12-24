@@ -21,6 +21,9 @@
 #include <cmath>
 #include <unordered_set>
 
+#include <sys/resource.h>
+#include <unistd.h>
+
 #include "log.h"
 #include "xr_math.h"
 
@@ -28,7 +31,7 @@ namespace
 {
 
 // How often the mesh is snapshotted, and the box around the head it covers (edge to edge).
-constexpr XrDuration kSnapshotInterval = 500'000'000;  // 0.5 s.
+constexpr std::chrono::milliseconds kSnapshotInterval{500};
 constexpr XrExtent3Df kSnapshotExtents = {8.0f, 4.0f, 8.0f};
 // A mesh vertex counts for a plane's precision figure when it lies inside the plane's rectangle
 // and closer than this to it.
@@ -133,21 +136,98 @@ bool SceneMeshTracker::initialize(XrInstance instance, XrSystemId systemId, XrSe
             tracker, XrSceneMeshingTrackerDeleter{_xrDestroySceneMeshingTrackerANDROID});
     LOGI("Scene meshing tracker created (semantic labels: %s)",
          hasDefaultLabels ? "default" : "none");
+    _worker = std::thread(&SceneMeshTracker::_run, this);
     return true;
 }
 
-void SceneMeshTracker::update(XrSpace worldSpace, const XrVector3f& head, XrTime time,
-                              const std::vector<Plane>& planes)
+SceneMeshTracker::~SceneMeshTracker()
 {
-    if (_tracker == nullptr || _failed) return;
-    if (time - _lastSnapshotTime < kSnapshotInterval) return;
-    _lastSnapshotTime = time;
+    {
+        std::lock_guard<std::mutex> lock(_requestMutex);
+        _stop = true;
+    }
+    _requestChanged.notify_one();
+    if (_worker.joinable()) _worker.join();
+}
+
+void SceneMeshTracker::request(XrSpace worldSpace, const XrVector3f& head, XrTime time,
+                               const std::vector<Plane>& planes)
+{
+    {
+        std::lock_guard<std::mutex> lock(_requestMutex);
+        _request.worldSpace = worldSpace;
+        _request.head = head;
+        _request.time = time;
+        _request.planes.assign(planes.begin(), planes.end());  // Reuses the capacity.
+        _hasRequest = true;
+    }
+    _requestChanged.notify_one();
+}
+
+std::shared_ptr<const SceneMeshData> SceneMeshTracker::latest() const
+{
+    std::lock_guard<std::mutex> lock(_publishMutex);
+    return _published;
+}
+
+SceneMeshStats SceneMeshTracker::stats() const
+{
+    std::lock_guard<std::mutex> lock(_publishMutex);
+    return _publishedStats;
+}
+
+void SceneMeshTracker::_run()
+{
+    // Below the render thread: the mesh can wait, the frames can't.
+    setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), 10);
+    LOGI("Scene mesh worker started");
+    Request request{};
+    while (true)
+    {
+        {
+            std::unique_lock<std::mutex> lock(_requestMutex);
+            _requestChanged.wait(lock,
+                                 [this]
+                                 {
+                                     return _stop || _hasRequest;
+                                 });
+            if (_stop) break;
+            std::swap(request, _request);  // Keeps both vectors' capacity.
+            _hasRequest = false;
+        }
+        const auto start = std::chrono::steady_clock::now();
+        _snapshot(request);
+        if (_failed) break;
+        // Pace the snapshots, but wake at once to stop.
+        std::unique_lock<std::mutex> lock(_requestMutex);
+        if (_requestChanged.wait_until(lock, start + kSnapshotInterval,
+                                       [this]
+                                       {
+                                           return _stop;
+                                       }))
+        {
+            break;
+        }
+    }
+    LOGI("Scene mesh worker stopped");
+}
+
+void SceneMeshTracker::_publish(std::shared_ptr<const SceneMeshData> data)
+{
+    std::lock_guard<std::mutex> lock(_publishMutex);
+    if (data != nullptr) _published = std::move(data);
+    _publishedStats = _workerStats;
+}
+
+void SceneMeshTracker::_snapshot(const Request& request)
+{
     const auto start = std::chrono::steady_clock::now();
+    const XrVector3f& head = request.head;
 
     XrSceneMeshSnapshotCreateInfoANDROID createInfo{
             XR_TYPE_SCENE_MESH_SNAPSHOT_CREATE_INFO_ANDROID};
-    createInfo.baseSpace = worldSpace;
-    createInfo.time = time;
+    createInfo.baseSpace = request.worldSpace;
+    createInfo.time = request.time;
     createInfo.boundingBox.center.orientation.w = 1.0f;
     createInfo.boundingBox.center.position = head;
     createInfo.boundingBox.extents = kSnapshotExtents;
@@ -163,10 +243,11 @@ void SceneMeshTracker::update(XrSpace worldSpace, const XrVector3f& head, XrTime
     const XrSceneMeshSnapshotPtr snapshot(
             creation.snapshot, XrSceneMeshSnapshotDeleter{_xrDestroySceneMeshSnapshotANDROID});
 
-    if (creation.trackingState != _stats.state)
+    if (creation.trackingState != _workerStats.state)
     {
         LOGI("Scene mesh tracking state: %s", stateName(creation.trackingState));
-        _stats.state = creation.trackingState;
+        _workerStats.state = creation.trackingState;
+        _publish(nullptr);  // The panel shows the state.
     }
     if (creation.trackingState == XR_SCENE_MESH_TRACKING_STATE_ERROR_ANDROID)
     {
@@ -233,18 +314,19 @@ void SceneMeshTracker::update(XrSpace worldSpace, const XrVector3f& head, XrTime
 
     if (changed.empty() && removed == 0) return;
     if (!changed.empty() && !_fetch(snapshot.get(), changed)) return;
-    _rebuild(planes);
-    _stats.updateMilliseconds =
+    std::shared_ptr<SceneMeshData> data = _rebuild(request.planes);
+    _workerStats.updateMilliseconds =
             std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start)
                     .count();
+    const SceneMeshStats& stats = _workerStats;
     LOGI("Mesh generation %llu: %u submeshes (+%u new, %zu updated, -%u), %u vertices, %u "
          "triangles; edge p10 %.1f / median %.1f / p90 %.1f cm; plane fit RMS %.1f mm, max %.1f "
          "mm over %u vertices; %.1f ms",
-         static_cast<unsigned long long>(_stats.generation), _stats.submeshes, added,
-         changed.size() - added, removed, _stats.vertices, _stats.triangles,
-         _stats.edgeP10 * 100.0f, _stats.edgeMedian * 100.0f, _stats.edgeP90 * 100.0f,
-         _stats.planeFitRms * 1000.0f, _stats.planeFitMax * 1000.0f, _stats.planeFitSamples,
-         _stats.updateMilliseconds);
+         static_cast<unsigned long long>(stats.generation), stats.submeshes, added,
+         changed.size() - added, removed, stats.vertices, stats.triangles, stats.edgeP10 * 100.0f,
+         stats.edgeMedian * 100.0f, stats.edgeP90 * 100.0f, stats.planeFitRms * 1000.0f,
+         stats.planeFitMax * 1000.0f, stats.planeFitSamples, stats.updateMilliseconds);
+    _publish(std::move(data));
 }
 
 bool SceneMeshTracker::_fetch(XrSceneMeshSnapshotANDROID snapshot,
@@ -327,17 +409,22 @@ bool SceneMeshTracker::_fetch(XrSceneMeshSnapshotANDROID snapshot,
     return true;
 }
 
-void SceneMeshTracker::_rebuild(const std::vector<Plane>& planes)
+std::shared_ptr<SceneMeshData> SceneMeshTracker::_rebuild(const std::vector<Plane>& planes)
 {
-    _positions.clear();
-    _lineIndices.clear();
+    auto data = std::make_shared<SceneMeshData>();
+    std::vector<Vertex>& vertices = data->vertices;
+    std::vector<uint32_t>& lineIndices = data->lineIndices;
     std::vector<float> edgeLengths;
     uint32_t triangles = 0;
     for (const auto& [id, submesh] : _submeshes)
     {
-        const auto base = static_cast<uint32_t>(_positions.size());
+        const auto base = static_cast<uint32_t>(vertices.size());
         const auto vertexCount = static_cast<uint32_t>(submesh.positions.size());
-        _positions.insert(_positions.end(), submesh.positions.begin(), submesh.positions.end());
+        // Already in the GPU layout, so the render thread only copies.
+        for (const XrVector3f& p : submesh.positions)
+        {
+            vertices.push_back({{p.x, p.y, p.z}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}});
+        }
         // Each triangle edge once: neighbouring triangles share theirs.
         std::unordered_set<uint64_t> edges;
         const auto addEdge = [&](uint32_t a, uint32_t b)
@@ -345,8 +432,8 @@ void SceneMeshTracker::_rebuild(const std::vector<Plane>& planes)
             if (a >= vertexCount || b >= vertexCount) return;
             const uint64_t key = (static_cast<uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
             if (!edges.insert(key).second) return;
-            _lineIndices.push_back(base + a);
-            _lineIndices.push_back(base + b);
+            lineIndices.push_back(base + a);
+            lineIndices.push_back(base + b);
             edgeLengths.push_back(length(submesh.positions[a] - submesh.positions[b]));
         };
         const std::vector<uint32_t>& t = submesh.triangleIndices;
@@ -363,8 +450,9 @@ void SceneMeshTracker::_rebuild(const std::vector<Plane>& planes)
     double squareSum = 0.0;
     float maxDistance = 0.0f;
     uint32_t samples = 0;
-    for (const XrVector3f& point : _positions)
+    for (const Vertex& vertex : vertices)
     {
+        const XrVector3f point{vertex.position[0], vertex.position[1], vertex.position[2]};
         for (const Plane& plane : planes)
         {
             const XrVector3f offset = point - plane.center;
@@ -382,16 +470,18 @@ void SceneMeshTracker::_rebuild(const std::vector<Plane>& planes)
         }
     }
 
-    ++_stats.generation;
-    _stats.submeshes = static_cast<uint32_t>(_submeshes.size());
-    _stats.vertices = static_cast<uint32_t>(_positions.size());
-    _stats.triangles = triangles;
-    _stats.edgeP10 = percentile(edgeLengths, 0.10f);
-    _stats.edgeMedian = percentile(edgeLengths, 0.50f);
-    _stats.edgeP90 = percentile(edgeLengths, 0.90f);
-    _stats.planeFitSamples = samples;
-    _stats.planeFitRms =
+    ++_workerStats.generation;
+    _workerStats.submeshes = static_cast<uint32_t>(_submeshes.size());
+    _workerStats.vertices = static_cast<uint32_t>(vertices.size());
+    _workerStats.triangles = triangles;
+    _workerStats.edgeP10 = percentile(edgeLengths, 0.10f);
+    _workerStats.edgeMedian = percentile(edgeLengths, 0.50f);
+    _workerStats.edgeP90 = percentile(edgeLengths, 0.90f);
+    _workerStats.planeFitSamples = samples;
+    _workerStats.planeFitRms =
             samples > 0 ? static_cast<float>(std::sqrt(squareSum / static_cast<double>(samples)))
                         : 0.0f;
-    _stats.planeFitMax = maxDistance;
+    _workerStats.planeFitMax = maxDistance;
+    data->generation = _workerStats.generation;
+    return data;
 }

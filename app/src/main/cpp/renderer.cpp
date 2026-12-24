@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -432,33 +433,40 @@ void RenderTarget::_updateMesh(const SceneMeshView& mesh)
     _meshIndexCount = 0;
     _meshVertexBuffer = nullptr;
     _meshIndexBuffer = nullptr;
-    if (mesh.positions.empty() || mesh.lineIndices.empty()) return;
+    if (mesh.vertices.empty() || mesh.lineIndices.empty()) return;
+    const auto start = std::chrono::steady_clock::now();
 
-    // Write straight into the new buffers' memory: one copy, no staging.
+    // New buffers written straight through their mapped memory: one copy, no staging, and never
+    // a buffer the GPU may still be reading (the old ones live until the GPU is done with them).
     wgpu::BufferDescriptor vertexDescriptor{};
     vertexDescriptor.usage = wgpu::BufferUsage::Vertex;
-    vertexDescriptor.size = mesh.positions.size() * sizeof(Vertex);
+    vertexDescriptor.size = mesh.vertices.size_bytes();
     vertexDescriptor.mappedAtCreation = true;
     _meshVertexBuffer = _renderer._device.CreateBuffer(&vertexDescriptor);
-    auto* vertices = static_cast<Vertex*>(
-            _meshVertexBuffer.GetMappedRange(0, static_cast<size_t>(vertexDescriptor.size)));
-    for (size_t i = 0; i < mesh.positions.size(); ++i)
-    {
-        const XrVector3f& p = mesh.positions[i];
-        vertices[i] = {{p.x, p.y, p.z}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}};
-    }
+    std::copy(
+            mesh.vertices.begin(), mesh.vertices.end(),
+            static_cast<Vertex*>(_meshVertexBuffer.GetMappedRange(0, mesh.vertices.size_bytes())));
     _meshVertexBuffer.Unmap();
 
     wgpu::BufferDescriptor indexDescriptor{};
     indexDescriptor.usage = wgpu::BufferUsage::Index;
-    indexDescriptor.size = mesh.lineIndices.size() * sizeof(uint32_t);
+    indexDescriptor.size = mesh.lineIndices.size_bytes();
     indexDescriptor.mappedAtCreation = true;
     _meshIndexBuffer = _renderer._device.CreateBuffer(&indexDescriptor);
-    auto* indices = static_cast<uint32_t*>(
-            _meshIndexBuffer.GetMappedRange(0, static_cast<size_t>(indexDescriptor.size)));
-    std::copy(mesh.lineIndices.begin(), mesh.lineIndices.end(), indices);
+    std::copy(mesh.lineIndices.begin(), mesh.lineIndices.end(),
+              static_cast<uint32_t*>(
+                      _meshIndexBuffer.GetMappedRange(0, mesh.lineIndices.size_bytes())));
     _meshIndexBuffer.Unmap();
     _meshIndexCount = static_cast<uint32_t>(mesh.lineIndices.size());
+
+    if (!_loggedMeshUpload)
+    {
+        LOGI("Scene mesh upload on the render thread: %zu vertices, %zu indices in %.2f ms",
+             mesh.vertices.size(), mesh.lineIndices.size(),
+             std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start)
+                     .count());
+        _loggedMeshUpload = true;
+    }
 }
 
 bool RenderTarget::render(const EyeViews& eyes, const SceneDraws& scene,
