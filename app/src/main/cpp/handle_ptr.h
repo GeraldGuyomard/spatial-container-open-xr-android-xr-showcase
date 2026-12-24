@@ -118,6 +118,30 @@ public:
 };
 using XrHandTrackerPtr = std::unique_ptr<XrHandTrackerEXT_T, XrHandTrackerDeleter>;
 
+class XrSceneMeshingTrackerDeleter
+{
+public:
+    PFN_xrDestroySceneMeshingTrackerANDROID destroy = nullptr;
+    void operator()(XrSceneMeshingTrackerANDROID tracker) const
+    {
+        if (destroy != nullptr) destroy(tracker);
+    }
+};
+using XrSceneMeshingTrackerPtr =
+        std::unique_ptr<XrSceneMeshingTrackerANDROID_T, XrSceneMeshingTrackerDeleter>;
+
+class XrSceneMeshSnapshotDeleter
+{
+public:
+    PFN_xrDestroySceneMeshSnapshotANDROID destroy = nullptr;
+    void operator()(XrSceneMeshSnapshotANDROID snapshot) const
+    {
+        if (destroy != nullptr) destroy(snapshot);
+    }
+};
+using XrSceneMeshSnapshotPtr =
+        std::unique_ptr<XrSceneMeshSnapshotANDROID_T, XrSceneMeshSnapshotDeleter>;
+
 // --- EGL ----------------------------------------------------------------------------------------
 // EGL handles are void pointers. Contexts and surfaces need their display to be destroyed, so
 // declare an EglDisplayPtr before them: it is then destroyed after them.

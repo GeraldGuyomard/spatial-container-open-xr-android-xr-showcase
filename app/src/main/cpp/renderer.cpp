@@ -425,10 +425,47 @@ void RenderTarget::_releaseSurface()
     _window.reset();
 }
 
+void RenderTarget::_updateMesh(const SceneMeshView& mesh)
+{
+    if (mesh.generation == _meshGeneration) return;
+    _meshGeneration = mesh.generation;
+    _meshIndexCount = 0;
+    _meshVertexBuffer = nullptr;
+    _meshIndexBuffer = nullptr;
+    if (mesh.positions.empty() || mesh.lineIndices.empty()) return;
+
+    // Write straight into the new buffers' memory: one copy, no staging.
+    wgpu::BufferDescriptor vertexDescriptor{};
+    vertexDescriptor.usage = wgpu::BufferUsage::Vertex;
+    vertexDescriptor.size = mesh.positions.size() * sizeof(Vertex);
+    vertexDescriptor.mappedAtCreation = true;
+    _meshVertexBuffer = _renderer._device.CreateBuffer(&vertexDescriptor);
+    auto* vertices = static_cast<Vertex*>(
+            _meshVertexBuffer.GetMappedRange(0, static_cast<size_t>(vertexDescriptor.size)));
+    for (size_t i = 0; i < mesh.positions.size(); ++i)
+    {
+        const XrVector3f& p = mesh.positions[i];
+        vertices[i] = {{p.x, p.y, p.z}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}};
+    }
+    _meshVertexBuffer.Unmap();
+
+    wgpu::BufferDescriptor indexDescriptor{};
+    indexDescriptor.usage = wgpu::BufferUsage::Index;
+    indexDescriptor.size = mesh.lineIndices.size() * sizeof(uint32_t);
+    indexDescriptor.mappedAtCreation = true;
+    _meshIndexBuffer = _renderer._device.CreateBuffer(&indexDescriptor);
+    auto* indices = static_cast<uint32_t*>(
+            _meshIndexBuffer.GetMappedRange(0, static_cast<size_t>(indexDescriptor.size)));
+    std::copy(mesh.lineIndices.begin(), mesh.lineIndices.end(), indices);
+    _meshIndexBuffer.Unmap();
+    _meshIndexCount = static_cast<uint32_t>(mesh.lineIndices.size());
+}
+
 bool RenderTarget::render(const EyeViews& eyes, const SceneDraws& scene,
                           std::array<XrCompositionLayerProjectionView, 2>& views)
 {
     if (_surface == nullptr) return false;
+    _updateMesh(scene.mesh);
 
     std::vector<uint8_t> uniformData(kUniformBufferSize);
     packUniforms(eyes, scene, uniformData);
@@ -488,6 +525,15 @@ bool RenderTarget::render(const EyeViews& eyes, const SceneDraws& scene,
                 pass.SetBindGroup(0, _bindGroup, 1, &offset);
                 pass.SetVertexBuffer(0, _lineBuffer);
                 pass.Draw(lineCount);
+            }
+            else if (draw.mesh == Draw::Mesh::SceneMesh)
+            {
+                if (_meshIndexCount == 0) continue;
+                pass.SetPipeline(_renderer._linePipeline);
+                pass.SetBindGroup(0, _bindGroup, 1, &offset);
+                pass.SetVertexBuffer(0, _meshVertexBuffer);
+                pass.SetIndexBuffer(_meshIndexBuffer, wgpu::IndexFormat::Uint32);
+                pass.DrawIndexed(_meshIndexCount);
             }
             else
             {

@@ -24,6 +24,8 @@
     <uses-permission android:name="android.permission.HAND_TRACKING" />
     <!-- Plane detection (XR_EXT_spatial_plane_tracking). -->
     <uses-permission android:name="android.permission.SCENE_UNDERSTANDING_COARSE" />
+    <!-- The scene mesh (XR_ANDROID_scene_meshing). -->
+    <uses-permission android:name="android.permission.SCENE_UNDERSTANDING_FINE" />
     <!-- Lets the OpenXR loader query the runtime broker for the active runtime. -->
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR" />
     <uses-permission android:name="org.khronos.openxr.permission.OPENXR_SYSTEM" />

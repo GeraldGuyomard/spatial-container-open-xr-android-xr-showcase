@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -40,6 +41,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.xr.compose.spatial.Subspace
@@ -56,9 +58,10 @@ import kotlinx.coroutines.delay
 // Android XR permissions, as strings: not every compile SDK has them in android.Manifest.
 private const val HandTracking = "android.permission.HAND_TRACKING"
 private const val SceneUnderstanding = "android.permission.SCENE_UNDERSTANDING_COARSE"
+private const val SceneUnderstandingFine = "android.permission.SCENE_UNDERSTANDING_FINE"
 
 /** Which features the user allowed; null until both permission requests are answered. */
-private data class Permissions(val hands: Boolean, val planes: Boolean)
+private data class Permissions(val hands: Boolean, val planes: Boolean, val mesh: Boolean)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -74,16 +77,17 @@ class MainActivity : ComponentActivity() {
                     permissions = Permissions(
                         hands = results[HandTracking] ?: isGranted(HandTracking),
                         planes = results[SceneUnderstanding] ?: isGranted(SceneUnderstanding),
+                        mesh = results[SceneUnderstandingFine] ?: isGranted(SceneUnderstandingFine),
                     )
                 }
                 LaunchedEffect(Unit) {
                     if (permissions == null) {
-                        launcher.launch(arrayOf(HandTracking, SceneUnderstanding))
+                        launcher.launch(arrayOf(HandTracking, SceneUnderstanding, SceneUnderstandingFine))
                     }
                 }
                 Subspace {
                     SpatialPanel(
-                        SubspaceModifier.width(480.dp).height(480.dp).movable().resizable()
+                        SubspaceModifier.width(520.dp).height(600.dp).movable().resizable()
                     ) {
                         ControlPanel(permissions)
                     }
@@ -106,10 +110,12 @@ class MainActivity : ComponentActivity() {
     private fun isGranted(permission: String): Boolean =
         checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
-    /** The current grants if both are already given, else null (they need asking). */
+    /** The current grants if all are already given, else null (they need asking). */
     private fun grantedPermissions(): Permissions? =
-        if (isGranted(HandTracking) && isGranted(SceneUnderstanding)) {
-            Permissions(hands = true, planes = true)
+        if (isGranted(HandTracking) && isGranted(SceneUnderstanding) &&
+            isGranted(SceneUnderstandingFine)
+        ) {
+            Permissions(hands = true, planes = true, mesh = true)
         } else {
             null
         }
@@ -120,12 +126,15 @@ private fun ControlPanel(permissions: Permissions?) {
     var horizontalPlanes by remember { mutableIntStateOf(0) }
     var verticalPlanes by remember { mutableIntStateOf(0) }
     var placed by remember { mutableIntStateOf(0) }
+    var meshSummary by remember { mutableStateOf("") }
+    var showMesh by remember { mutableStateOf(true) }
     // The counts are owned by the native container; poll them.
     LaunchedEffect(Unit) {
         while (true) {
             horizontalPlanes = ContainerRenderer.horizontalPlaneCount()
             verticalPlanes = ContainerRenderer.verticalPlaneCount()
             placed = ContainerRenderer.placedCount()
+            meshSummary = ContainerRenderer.meshSummary()
             delay(200)
         }
     }
@@ -141,8 +150,25 @@ private fun ControlPanel(permissions: Permissions?) {
                     Text("Look around to find floors, tables and walls, then point at a table or the floor and pinch to place a cube.")
                     if (!permissions.planes) Text("Scene permission denied: planes are off.")
                     if (!permissions.hands) Text("Hand tracking permission denied: pinch is off.")
+                    if (!permissions.mesh) Text("Fine scene permission denied: the mesh is off.")
                     Text("Planes: $horizontalPlanes horizontal (cyan) · $verticalPlanes vertical (magenta)")
                     Text("Placed: $placed")
+                    if (meshSummary.isNotEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Switch(
+                                checked = showMesh,
+                                onCheckedChange = {
+                                    showMesh = it
+                                    ContainerRenderer.setMeshVisible(it)
+                                },
+                            )
+                            Text("Show mesh (lime)")
+                        }
+                        Text(meshSummary, style = MaterialTheme.typography.bodySmall)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Button(onClick = { ContainerRenderer.requestImmersive() }) {
                             Text("Go immersive")

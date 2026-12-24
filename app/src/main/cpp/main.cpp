@@ -17,13 +17,15 @@
 // Spatial Container demo: a self-rendering OpenXR spatial container whose content is drawn with
 // WebGPU (Dawn), driven from a Kotlin activity that also shows a Compose XR SpatialPanel. The
 // OpenXR frame loop runs on its own thread. It outlines the horizontal planes found in the room,
-// draws a ray from each pointing hand, and places a rotating cube wherever the user pinches on a
-// plane.
+// draws a ray from each pointing hand, places a rotating cube wherever the user pinches on a
+// plane, and shows the environment mesh the runtime reconstructs.
 
 #include <jni.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <mutex>
 #include <thread>
 
@@ -135,4 +137,40 @@ Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeClearPlaced(JNI
 {
     std::lock_guard<std::mutex> lock(gAppMutex);
     if (gApp != nullptr) gApp->requestClear();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeSetMeshVisible(JNIEnv*, jobject,
+                                                                                jboolean visible)
+{
+    std::lock_guard<std::mutex> lock(gAppMutex);
+    if (gApp != nullptr) gApp->setMeshVisible(visible == JNI_TRUE);
+}
+
+// One line for the panel: the scene mesh's state and figures, or empty while it's unavailable.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetMeshSummary(JNIEnv* env,
+                                                                                jobject)
+{
+    std::lock_guard<std::mutex> lock(gAppMutex);
+    if (gApp == nullptr || !gApp->hasMesh()) return env->NewStringUTF("");
+    const SceneMeshStats stats = gApp->meshStats();
+    std::array<char, 256> text{};
+    if (stats.generation == 0)
+    {
+        std::snprintf(text.data(), text.size(), "Mesh: waiting for data (%s)",
+                      stats.state == XR_SCENE_MESH_TRACKING_STATE_TRACKING_ANDROID
+                              ? "tracking"
+                              : "not tracking");
+    }
+    else
+    {
+        std::snprintf(text.data(), text.size(),
+                      "Mesh: %u submeshes · %u triangles · edge ~%.1f cm (%.1f–%.1f) · plane fit "
+                      "±%.1f mm (max %.1f)",
+                      stats.submeshes, stats.triangles, stats.edgeMedian * 100.0f,
+                      stats.edgeP10 * 100.0f, stats.edgeP90 * 100.0f, stats.planeFitRms * 1000.0f,
+                      stats.planeFitMax * 1000.0f);
+    }
+    return env->NewStringUTF(text.data());
 }

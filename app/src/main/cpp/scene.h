@@ -100,6 +100,20 @@ public:
     std::array<XrVector3f, 4> corners{};  // In order around the square.
 };
 
+// The scene mesh's wireframe in world space, owned by SceneMeshTracker. `generation` changes
+// whenever the data does.
+class SceneMeshView
+{
+public:
+    bool visible = false;
+    uint64_t generation = 0;
+    std::span<const XrVector3f> positions;
+    std::span<const uint32_t> lineIndices;  // Line list.
+};
+
+// The scene mesh's colour: lime, unlike the planes (cyan, magenta), markers and buttons.
+constexpr std::array<float, 3> kSceneMeshColor{0.55f, 0.95f, 0.35f};
+
 class SceneInput
 {
 public:
@@ -109,6 +123,7 @@ public:
     std::array<SceneRay, 2> rays{};
     std::vector<SceneCube> cubes;
     SceneButton exitButton{};
+    SceneMeshView mesh{};
 };
 
 // Most draws per eye: one for all the lines, the rest for cubes.
@@ -122,7 +137,8 @@ public:
     enum class Mesh
     {
         Cube,
-        Lines
+        Lines,
+        SceneMesh,  // SceneDraws::mesh, as an indexed line list.
     };
 
     Mesh mesh = Mesh::Cube;
@@ -136,6 +152,7 @@ class SceneDraws
 public:
     std::vector<Draw> draws;    // At most kMaxDraws.
     std::vector<Vertex> lines;  // Line list in world space, drawn by the Lines draw.
+    SceneMeshView mesh{};       // Drawn by the SceneMesh draw.
 };
 
 void buildScene(const SceneInput& input, SceneDraws* out);

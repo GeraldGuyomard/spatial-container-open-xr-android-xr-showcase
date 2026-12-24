@@ -13,10 +13,16 @@ OpenXR scene understanding and hand tracking.
   out (`XR_ANDROID_spatial_component_subsumed_by`).
 - **Pointing.** Each tracked hand casts a ray from the system aim pose (`XR_EXT_hand_interaction`).
   The ray stops on the first plane it hits, where a yellow ring marks the point.
+- **Scene mesh.** The environment mesh the runtime reconstructs (`XR_ANDROID_scene_meshing`) is
+  drawn as a **lime** wireframe, refreshed twice a second as you look around. Only submeshes that
+  are new or have a newer `lastUpdatedTime` are fetched again. The panel shows its size and two
+  figures to judge it: the edge length (how coarse it is) and the distance of the mesh to the
+  detected planes (how precise it is). A **Show mesh** switch hides it. It needs the
+  `SCENE_UNDERSTANDING_FINE` permission, requested at startup with the others.
 - **Pinch to place.** Touch your thumb and index fingertips (`XR_EXT_hand_tracking` joints) while
   pointing at a horizontal plane: a rotating cube in a wireframe box appears there. Up to 32 are
   kept; the panel's **Clear** button removes them.
-- **Compose XR panel.** Shows the plane and cube counts, with **Go immersive** and **Clear**
+- **Compose XR panel.** Shows the plane and cube counts and the mesh figures, with **Go immersive** and **Clear**
   buttons.
 - **Immersive mode.** **Go immersive** switches the container to immersive mode: no bounds and no
   system handle. Compose panels aren't shown there, so the way back is hands only: turn your
@@ -89,6 +95,11 @@ MainActivity (Compose XR, Full Space Managed)
   requests bounds-mode changes and handles the palm exit button.
 - **`PlaneTracker`** ([`plane_tracker.cpp`](app/src/main/cpp/plane_tracker.cpp)) runs
   `XR_EXT_spatial_entity` discovery snapshots for planes and raycasts against them.
+- **`SceneMeshTracker`** ([`scene_mesh.cpp`](app/src/main/cpp/scene_mesh.cpp)) snapshots the
+  scene mesh around the head, keeps the submeshes in a cache keyed by UUID, and rebuilds the
+  wireframe (unique triangle edges) and its figures when a submesh changes. Each rebuild bumps a
+  generation number; the renderer then uploads the mesh into new buffers created mapped, so a
+  buffer the GPU may still be reading is never written.
 - **`HandInput`** ([`hand_input.cpp`](app/src/main/cpp/hand_input.cpp)) locates the aim rays and
   hand joints, and detects the pinch from the gap between the fingertip surfaces (joint distance
   minus joint radii).

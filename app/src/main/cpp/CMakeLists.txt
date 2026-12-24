@@ -158,6 +158,7 @@ add_library(spatialcontainer SHARED
     renderer.cpp
     plane_tracker.cpp
     hand_input.cpp
+    scene_mesh.cpp
     "${SHADER_GEN_DIR}/scene_wgsl.h"
 )
 target_include_directories(spatialcontainer PRIVATE "${SHADER_GEN_DIR}")

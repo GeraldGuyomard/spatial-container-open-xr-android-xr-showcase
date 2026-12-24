@@ -178,6 +178,14 @@ void buildScene(const SceneInput& in, SceneDraws* out)
 
     // One draw for every line, already in world space.
     out->draws.push_back({Draw::Mesh::Lines, in.worldToContainer, {1.0f, 1.0f, 1.0f, 0.0f}});
+    // The scene mesh, also in world space: its vertices are white, the tint gives the colour.
+    out->mesh = in.mesh;
+    if (in.mesh.visible && !in.mesh.lineIndices.empty())
+    {
+        out->draws.push_back({Draw::Mesh::SceneMesh,
+                              in.worldToContainer,
+                              {kSceneMeshColor[0], kSceneMeshColor[1], kSceneMeshColor[2], 0.0f}});
+    }
 
     for (const SceneCube& cube : in.cubes)
     {
