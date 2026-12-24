@@ -44,6 +44,11 @@
             android:name="android.window.PROPERTY_XR_ACTIVITY_START_MODE"
             android:value="XR_ACTIVITY_START_MODE_FULL_SPACE_MANAGED" />
 
+        <!-- Users walk around the room to find planes: ask for a large safety boundary. -->
+        <property
+            android:name="android.window.PROPERTY_XR_BOUNDARY_TYPE_RECOMMENDED"
+            android:value="XR_BOUNDARY_TYPE_LARGE" />
+
         <!-- The Android XR OpenXR runtime is a system library; apps must opt in to load it. -->
         <uses-native-library
             android:name="libopenxr.google.so"
@@ -68,7 +73,7 @@
             android:resizeableActivity="true">
             <property
                 android:name="org.khronos.openxr.PROPERTY_ACTIVITY_HINT_XR_SPATIAL_CONTAINER_USED_BOUNDS_MODES"
-                android:value="XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT" />
+                android:value="XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT|XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT" />
         </activity>
     </application>
 </manifest>
