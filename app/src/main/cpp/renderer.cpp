@@ -292,6 +292,7 @@ RenderTarget::RenderTarget(Renderer& renderer) : _renderer(renderer)
                                   kUniformBufferSize);
     _lineBuffer = createBuffer(_renderer._device, wgpu::BufferUsage::Vertex, nullptr,
                                kMaxLineVertices * sizeof(Vertex));
+    _meshArena = std::make_unique<MeshArena>(_renderer._device);
     wgpu::BindGroupEntry entry{};
     entry.binding = 0;
     entry.buffer = _uniformBuffer;
@@ -426,54 +427,12 @@ void RenderTarget::_releaseSurface()
     _window.reset();
 }
 
-void RenderTarget::_updateMesh(const SceneMeshView& mesh)
-{
-    if (mesh.generation == _meshGeneration) return;
-    _meshGeneration = mesh.generation;
-    _meshIndexCount = 0;
-    _meshVertexBuffer = nullptr;
-    _meshIndexBuffer = nullptr;
-    if (mesh.vertices.empty() || mesh.lineIndices.empty()) return;
-    const auto start = std::chrono::steady_clock::now();
-
-    // New buffers written straight through their mapped memory: one copy, no staging, and never
-    // a buffer the GPU may still be reading (the old ones live until the GPU is done with them).
-    wgpu::BufferDescriptor vertexDescriptor{};
-    vertexDescriptor.usage = wgpu::BufferUsage::Vertex;
-    vertexDescriptor.size = mesh.vertices.size_bytes();
-    vertexDescriptor.mappedAtCreation = true;
-    _meshVertexBuffer = _renderer._device.CreateBuffer(&vertexDescriptor);
-    std::copy(
-            mesh.vertices.begin(), mesh.vertices.end(),
-            static_cast<Vertex*>(_meshVertexBuffer.GetMappedRange(0, mesh.vertices.size_bytes())));
-    _meshVertexBuffer.Unmap();
-
-    wgpu::BufferDescriptor indexDescriptor{};
-    indexDescriptor.usage = wgpu::BufferUsage::Index;
-    indexDescriptor.size = mesh.lineIndices.size_bytes();
-    indexDescriptor.mappedAtCreation = true;
-    _meshIndexBuffer = _renderer._device.CreateBuffer(&indexDescriptor);
-    std::copy(mesh.lineIndices.begin(), mesh.lineIndices.end(),
-              static_cast<uint32_t*>(
-                      _meshIndexBuffer.GetMappedRange(0, mesh.lineIndices.size_bytes())));
-    _meshIndexBuffer.Unmap();
-    _meshIndexCount = static_cast<uint32_t>(mesh.lineIndices.size());
-
-    if (!_loggedMeshUpload)
-    {
-        LOGI("Scene mesh upload on the render thread: %zu vertices, %zu indices in %.2f ms",
-             mesh.vertices.size(), mesh.lineIndices.size(),
-             std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start)
-                     .count());
-        _loggedMeshUpload = true;
-    }
-}
-
 bool RenderTarget::render(const EyeViews& eyes, const SceneDraws& scene,
                           std::array<XrCompositionLayerProjectionView, 2>& views)
 {
     if (_surface == nullptr) return false;
-    _updateMesh(scene.mesh);
+    // At most 1 ms of mesh uploads per frame; the rest continues on the next frames.
+    _meshArena->update(scene.mesh.data, std::chrono::microseconds{1000});
 
     std::vector<uint8_t> uniformData(kUniformBufferSize);
     packUniforms(eyes, scene, uniformData);
@@ -536,12 +495,13 @@ bool RenderTarget::render(const EyeViews& eyes, const SceneDraws& scene,
             }
             else if (draw.mesh == Draw::Mesh::SceneMesh)
             {
-                if (_meshIndexCount == 0) continue;
+                const uint32_t meshIndexCount = _meshArena->indexCount();
+                if (meshIndexCount == 0) continue;
                 pass.SetPipeline(_renderer._linePipeline);
                 pass.SetBindGroup(0, _bindGroup, 1, &offset);
-                pass.SetVertexBuffer(0, _meshVertexBuffer);
-                pass.SetIndexBuffer(_meshIndexBuffer, wgpu::IndexFormat::Uint32);
-                pass.DrawIndexed(_meshIndexCount);
+                pass.SetVertexBuffer(0, _meshArena->vertexBuffer());
+                pass.SetIndexBuffer(_meshArena->indexBuffer(), wgpu::IndexFormat::Uint32);
+                pass.DrawIndexed(meshIndexCount);  // The whole mesh in one draw.
             }
             else
             {

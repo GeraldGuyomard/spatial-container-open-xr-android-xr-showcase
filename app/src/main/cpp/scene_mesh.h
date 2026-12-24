@@ -63,14 +63,25 @@ public:
     float updateMilliseconds = 0.0f;  // Worker time of the last snapshot that changed the mesh.
 };
 
-// One published wireframe, in world space. Immutable once published: the render thread keeps
-// it for as long as it draws it.
+using SubmeshId = std::array<uint8_t, XR_UUID_SIZE>;
+
+// One submesh's wireframe, in world space and in the GPU layout. Immutable once built: a new
+// fetch builds a new one, with a higher revision.
+class SubmeshGeometry
+{
+public:
+    uint64_t revision = 0;
+    std::vector<Vertex> vertices;       // White: the draw's tint gives the colour.
+    std::vector<uint32_t> lineIndices;  // Line list into this submesh's vertices.
+};
+
+// One published mesh. Immutable once published: the render thread keeps it for as long as it
+// uploads from it. Unchanged submeshes share their geometry with the previous generation.
 class SceneMeshData
 {
 public:
     uint64_t generation = 0;
-    std::vector<Vertex> vertices;       // White: the draw's tint gives the colour.
-    std::vector<uint32_t> lineIndices;  // Line list into vertices.
+    std::map<SubmeshId, std::shared_ptr<const SubmeshGeometry>> submeshes;
 };
 
 class SceneMeshTracker
@@ -97,16 +108,15 @@ public:
     SceneMeshStats stats() const;
 
 private:
-    using Uuid = std::array<uint8_t, XR_UUID_SIZE>;
-
-    // One submesh as last fetched, in world space.
+    // One submesh as last fetched.
     class Submesh
     {
     public:
         XrTime lastUpdatedTime = 0;
         XrVector3f center{};
-        std::vector<XrVector3f> positions;
-        std::vector<uint32_t> triangleIndices;
+        uint32_t triangles = 0;
+        std::vector<float> edgeLengths;  // Of its unique edges, in meters.
+        std::shared_ptr<const SubmeshGeometry> geometry;
     };
 
     class Request
@@ -126,14 +136,15 @@ private:
     // on failure.
     bool _fetch(XrSceneMeshSnapshotANDROID snapshot,
                 const std::vector<XrSceneSubmeshStateANDROID>& states);
-    // Builds the wireframe and the figures from the cache.
+    // Publishes the cache's geometry and computes the figures.
     std::shared_ptr<SceneMeshData> _rebuild(const std::vector<Plane>& planes);
     void _publish(std::shared_ptr<const SceneMeshData> data);
 
     // Worker only.
     bool _failed = false;  // ERROR tracking state: meshing stops.
     bool _loggedSpace = false;
-    std::map<Uuid, Submesh> _submeshes;
+    std::map<SubmeshId, Submesh> _submeshes;
+    uint64_t _nextRevision = 1;
     SceneMeshStats _workerStats{};
 
     // Render thread -> worker.

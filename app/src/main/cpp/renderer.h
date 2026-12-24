@@ -41,6 +41,7 @@
 #include <memory>
 
 #include "handle_ptr.h"
+#include "mesh_arena.h"
 #include "scene.h"
 
 class RenderTarget;
@@ -117,8 +118,6 @@ public:
 private:
     bool _configureSurface(ANativeWindowPtr window, uint32_t width, uint32_t height);
     void _releaseSurface();
-    // Uploads the scene mesh into new buffers when its generation changed.
-    void _updateMesh(const SceneMeshView& mesh);
 
     Renderer& _renderer;
     uint32_t _eyeWidth = 0;
@@ -131,13 +130,8 @@ private:
     wgpu::Buffer
             _lineBuffer;  // The frame's line vertices (kMaxLineVertices), rewritten each frame.
     wgpu::BindGroup _bindGroup;
-    // The scene mesh, rebuilt in new buffers on each generation (WebGPU keeps the old ones alive
-    // until the GPU is done with them, so they're never written while in flight).
-    wgpu::Buffer _meshVertexBuffer;
-    wgpu::Buffer _meshIndexBuffer;
-    uint32_t _meshIndexCount = 0;
-    uint64_t _meshGeneration = 0;
-    bool _loggedMeshUpload = false;
+    // The scene mesh: one vertex and one index buffer, updated per changed submesh.
+    std::unique_ptr<MeshArena> _meshArena;
     GlobalRefPtr _surfaceRef;  // The swapchain's Java Surface.
     XrSwapchainPtr _swapchain;
     ANativeWindowPtr _window;

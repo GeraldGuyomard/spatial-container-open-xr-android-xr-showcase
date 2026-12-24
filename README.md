@@ -95,11 +95,17 @@ MainActivity (Compose XR, Full Space Managed)
   requests bounds-mode changes and handles the palm exit button.
 - **`PlaneTracker`** ([`plane_tracker.cpp`](app/src/main/cpp/plane_tracker.cpp)) runs
   `XR_EXT_spatial_entity` discovery snapshots for planes and raycasts against them.
-- **`SceneMeshTracker`** ([`scene_mesh.cpp`](app/src/main/cpp/scene_mesh.cpp)) snapshots the
-  scene mesh around the head, keeps the submeshes in a cache keyed by UUID, and rebuilds the
-  wireframe (unique triangle edges) and its figures when a submesh changes. Each rebuild bumps a
-  generation number; the renderer then uploads the mesh into new buffers created mapped, so a
-  buffer the GPU may still be reading is never written.
+- **`SceneMeshTracker`** ([`scene_mesh.cpp`](app/src/main/cpp/scene_mesh.cpp)) runs on its own
+  thread. Twice a second it snapshots the scene mesh around the head, fetches only the submeshes
+  that are new or updated (a cache keyed by UUID), builds each one's wireframe (unique triangle
+  edges) once, and publishes the result with a generation number. The render thread never waits
+  for it.
+- **`MeshArena`** ([`mesh_arena.cpp`](app/src/main/cpp/mesh_arena.cpp)) keeps the whole mesh in
+  one vertex and one index buffer, so it's a single draw call per eye. Each submesh has its own
+  range with room to grow; a new generation only rewrites the submeshes that changed, with at
+  most 1 ms of uploads per frame. It's built on **`GrowableBuffer`**
+  ([`growable_buffer.h`](app/src/main/cpp/growable_buffer.h)), a reusable WebGPU buffer that
+  grows on demand, and its `RangeAllocator`.
 - **`HandInput`** ([`hand_input.cpp`](app/src/main/cpp/hand_input.cpp)) locates the aim rays and
   hand joints, and detects the pinch from the gap between the fingertip surfaces (joint distance
   minus joint radii).

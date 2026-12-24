@@ -272,7 +272,7 @@ void SceneMeshTracker::_snapshot(const Request& request)
     uint32_t added = 0;
     for (const XrSceneSubmeshStateANDROID& state : states)
     {
-        Uuid id{};
+        SubmeshId id{};
         std::copy(std::begin(state.submeshId.data), std::end(state.submeshId.data), id.begin());
         const auto found = _submeshes.find(id);
         if (found == _submeshes.end())
@@ -285,11 +285,11 @@ void SceneMeshTracker::_snapshot(const Request& request)
             changed.push_back(state);
         }
     }
-    std::vector<Uuid> current;
+    std::vector<SubmeshId> current;
     current.reserve(states.size());
     for (const XrSceneSubmeshStateANDROID& state : states)
     {
-        Uuid id{};
+        SubmeshId id{};
         std::copy(std::begin(state.submeshId.data), std::end(state.submeshId.data), id.begin());
         current.push_back(id);
     }
@@ -397,14 +397,44 @@ bool SceneMeshTracker::_fetch(XrSceneMeshSnapshotANDROID snapshot,
             }
         }
 
-        Uuid id{};
+        SubmeshId id{};
         std::copy(std::begin(states[i].submeshId.data), std::end(states[i].submeshId.data),
                   id.begin());
         Submesh& submesh = _submeshes[id];
         submesh.lastUpdatedTime = states[i].lastUpdatedTime;
         submesh.center = posePosition;
-        submesh.positions = std::move(points);
-        submesh.triangleIndices = std::move(indices[i]);
+        submesh.triangles = 0;
+        submesh.edgeLengths.clear();
+
+        // The wireframe, built once per fetch, already in the GPU layout.
+        auto geometry = std::make_shared<SubmeshGeometry>();
+        geometry->revision = _nextRevision++;
+        geometry->vertices.reserve(points.size());
+        for (const XrVector3f& p : points)
+        {
+            geometry->vertices.push_back({{p.x, p.y, p.z}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}});
+        }
+        // Each triangle edge once: neighbouring triangles share theirs.
+        const auto vertexCount = static_cast<uint32_t>(points.size());
+        std::unordered_set<uint64_t> edges;
+        const auto addEdge = [&](uint32_t a, uint32_t b)
+        {
+            if (a >= vertexCount || b >= vertexCount) return;
+            const uint64_t key = (static_cast<uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
+            if (!edges.insert(key).second) return;
+            geometry->lineIndices.push_back(a);
+            geometry->lineIndices.push_back(b);
+            submesh.edgeLengths.push_back(length(points[a] - points[b]));
+        };
+        const std::vector<uint32_t>& t = indices[i];
+        for (size_t k = 0; k + 2 < t.size(); k += 3)
+        {
+            addEdge(t[k], t[k + 1]);
+            addEdge(t[k + 1], t[k + 2]);
+            addEdge(t[k + 2], t[k]);
+            ++submesh.triangles;
+        }
+        submesh.geometry = std::move(geometry);
     }
     return true;
 }
@@ -412,67 +442,48 @@ bool SceneMeshTracker::_fetch(XrSceneMeshSnapshotANDROID snapshot,
 std::shared_ptr<SceneMeshData> SceneMeshTracker::_rebuild(const std::vector<Plane>& planes)
 {
     auto data = std::make_shared<SceneMeshData>();
-    std::vector<Vertex>& vertices = data->vertices;
-    std::vector<uint32_t>& lineIndices = data->lineIndices;
     std::vector<float> edgeLengths;
     uint32_t triangles = 0;
+    uint32_t vertexCount = 0;
     for (const auto& [id, submesh] : _submeshes)
     {
-        const auto base = static_cast<uint32_t>(vertices.size());
-        const auto vertexCount = static_cast<uint32_t>(submesh.positions.size());
-        // Already in the GPU layout, so the render thread only copies.
-        for (const XrVector3f& p : submesh.positions)
-        {
-            vertices.push_back({{p.x, p.y, p.z}, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}});
-        }
-        // Each triangle edge once: neighbouring triangles share theirs.
-        std::unordered_set<uint64_t> edges;
-        const auto addEdge = [&](uint32_t a, uint32_t b)
-        {
-            if (a >= vertexCount || b >= vertexCount) return;
-            const uint64_t key = (static_cast<uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
-            if (!edges.insert(key).second) return;
-            lineIndices.push_back(base + a);
-            lineIndices.push_back(base + b);
-            edgeLengths.push_back(length(submesh.positions[a] - submesh.positions[b]));
-        };
-        const std::vector<uint32_t>& t = submesh.triangleIndices;
-        for (size_t i = 0; i + 2 < t.size(); i += 3)
-        {
-            addEdge(t[i], t[i + 1]);
-            addEdge(t[i + 1], t[i + 2]);
-            addEdge(t[i + 2], t[i]);
-            ++triangles;
-        }
+        data->submeshes.emplace(id, submesh.geometry);
+        edgeLengths.insert(edgeLengths.end(), submesh.edgeLengths.begin(),
+                           submesh.edgeLengths.end());
+        triangles += submesh.triangles;
+        vertexCount += static_cast<uint32_t>(submesh.geometry->vertices.size());
     }
 
     // Precision against the planes.
     double squareSum = 0.0;
     float maxDistance = 0.0f;
     uint32_t samples = 0;
-    for (const Vertex& vertex : vertices)
+    for (const auto& [id, geometry] : data->submeshes)
     {
-        const XrVector3f point{vertex.position[0], vertex.position[1], vertex.position[2]};
-        for (const Plane& plane : planes)
+        for (const Vertex& vertex : geometry->vertices)
         {
-            const XrVector3f offset = point - plane.center;
-            const float distance = dot(offset, plane.normal);
-            if (std::fabs(distance) > kPlaneFitReach) continue;
-            if (std::fabs(dot(offset, plane.axisU)) > plane.halfU ||
-                std::fabs(dot(offset, plane.axisV)) > plane.halfV)
+            const XrVector3f point{vertex.position[0], vertex.position[1], vertex.position[2]};
+            for (const Plane& plane : planes)
             {
-                continue;
+                const XrVector3f offset = point - plane.center;
+                const float distance = dot(offset, plane.normal);
+                if (std::fabs(distance) > kPlaneFitReach) continue;
+                if (std::fabs(dot(offset, plane.axisU)) > plane.halfU ||
+                    std::fabs(dot(offset, plane.axisV)) > plane.halfV)
+                {
+                    continue;
+                }
+                squareSum += static_cast<double>(distance) * distance;
+                maxDistance = std::max(maxDistance, std::fabs(distance));
+                ++samples;
+                break;  // One plane per vertex.
             }
-            squareSum += static_cast<double>(distance) * distance;
-            maxDistance = std::max(maxDistance, std::fabs(distance));
-            ++samples;
-            break;  // One plane per vertex.
         }
     }
 
     ++_workerStats.generation;
     _workerStats.submeshes = static_cast<uint32_t>(_submeshes.size());
-    _workerStats.vertices = static_cast<uint32_t>(vertices.size());
+    _workerStats.vertices = vertexCount;
     _workerStats.triangles = triangles;
     _workerStats.edgeP10 = percentile(edgeLengths, 0.10f);
     _workerStats.edgeMedian = percentile(edgeLengths, 0.50f);

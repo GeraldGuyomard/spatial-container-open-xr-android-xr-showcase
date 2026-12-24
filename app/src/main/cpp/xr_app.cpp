@@ -817,8 +817,7 @@ SceneInput XrApp::_buildSceneInput(float timeSeconds) const
         input.cubes.push_back({cube.base, _seconds(cube.placedAt)});
     if (_meshData != nullptr)
     {
-        input.mesh = {_meshVisible, _meshData->generation, _meshData->vertices,
-                      _meshData->lineIndices};
+        input.mesh = {_meshVisible, _meshData};
     }
     if (_exitButton.visible)
     {
