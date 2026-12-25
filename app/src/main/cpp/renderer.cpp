@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -291,6 +292,7 @@ RenderTarget::RenderTarget(Renderer& renderer) : _renderer(renderer)
                                   kUniformBufferSize);
     _lineBuffer = createBuffer(_renderer._device, wgpu::BufferUsage::Vertex, nullptr,
                                kMaxLineVertices * sizeof(Vertex));
+    _meshArena = std::make_unique<MeshArena>(_renderer._device);
     wgpu::BindGroupEntry entry{};
     entry.binding = 0;
     entry.buffer = _uniformBuffer;
@@ -429,6 +431,8 @@ bool RenderTarget::render(const EyeViews& eyes, const SceneDraws& scene,
                           std::array<XrCompositionLayerProjectionView, 2>& views)
 {
     if (_surface == nullptr) return false;
+    // At most 1 ms of mesh uploads per frame; the rest continues on the next frames.
+    _meshArena->update(scene.mesh.data, std::chrono::microseconds{1000});
 
     std::vector<uint8_t> uniformData(kUniformBufferSize);
     packUniforms(eyes, scene, uniformData);
@@ -488,6 +492,16 @@ bool RenderTarget::render(const EyeViews& eyes, const SceneDraws& scene,
                 pass.SetBindGroup(0, _bindGroup, 1, &offset);
                 pass.SetVertexBuffer(0, _lineBuffer);
                 pass.Draw(lineCount);
+            }
+            else if (draw.mesh == Draw::Mesh::SceneMesh)
+            {
+                const uint32_t meshIndexCount = _meshArena->indexCount();
+                if (meshIndexCount == 0) continue;
+                pass.SetPipeline(_renderer._linePipeline);
+                pass.SetBindGroup(0, _bindGroup, 1, &offset);
+                pass.SetVertexBuffer(0, _meshArena->vertexBuffer());
+                pass.SetIndexBuffer(_meshArena->indexBuffer(), wgpu::IndexFormat::Uint32);
+                pass.DrawIndexed(meshIndexCount);  // The whole mesh in one draw.
             }
             else
             {

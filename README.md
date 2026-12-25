@@ -13,10 +13,16 @@ OpenXR scene understanding and hand tracking.
   out (`XR_ANDROID_spatial_component_subsumed_by`).
 - **Pointing.** Each tracked hand casts a ray from the system aim pose (`XR_EXT_hand_interaction`).
   The ray stops on the first plane it hits, where a yellow ring marks the point.
+- **Scene mesh.** The environment mesh the runtime reconstructs (`XR_ANDROID_scene_meshing`) is
+  drawn as a **lime** wireframe, refreshed twice a second as you look around. Only submeshes that
+  are new or have a newer `lastUpdatedTime` are fetched again. The panel shows its size and two
+  figures to judge it: the edge length (how coarse it is) and the distance of the mesh to the
+  detected planes (how precise it is). A **Show mesh** switch hides it. It needs the
+  `SCENE_UNDERSTANDING_FINE` permission, requested at startup with the others.
 - **Pinch to place.** Touch your thumb and index fingertips (`XR_EXT_hand_tracking` joints) while
   pointing at a horizontal plane: a rotating cube in a wireframe box appears there. Up to 32 are
   kept; the panel's **Clear** button removes them.
-- **Compose XR panel.** Shows the plane and cube counts, with **Go immersive** and **Clear**
+- **Compose XR panel.** Shows the plane and cube counts and the mesh figures, with **Go immersive** and **Clear**
   buttons.
 - **Immersive mode.** **Go immersive** switches the container to immersive mode: no bounds and no
   system handle. Compose panels aren't shown there, so the way back is hands only: turn your
@@ -89,6 +95,17 @@ MainActivity (Compose XR, Full Space Managed)
   requests bounds-mode changes and handles the palm exit button.
 - **`PlaneTracker`** ([`plane_tracker.cpp`](app/src/main/cpp/plane_tracker.cpp)) runs
   `XR_EXT_spatial_entity` discovery snapshots for planes and raycasts against them.
+- **`SceneMeshTracker`** ([`scene_mesh.cpp`](app/src/main/cpp/scene_mesh.cpp)) runs on its own
+  thread. Twice a second it snapshots the scene mesh around the head, fetches only the submeshes
+  that are new or updated (a cache keyed by UUID), builds each one's wireframe (unique triangle
+  edges) once, and publishes the result with a generation number. The render thread never waits
+  for it.
+- **`MeshArena`** ([`mesh_arena.cpp`](app/src/main/cpp/mesh_arena.cpp)) keeps the whole mesh in
+  one vertex and one index buffer, so it's a single draw call per eye. Each submesh has its own
+  range with room to grow; a new generation only rewrites the submeshes that changed, with at
+  most 1 ms of uploads per frame. It's built on **`GrowableBuffer`**
+  ([`growable_buffer.h`](app/src/main/cpp/growable_buffer.h)), a reusable WebGPU buffer that
+  grows on demand, and its `RangeAllocator`.
 - **`HandInput`** ([`hand_input.cpp`](app/src/main/cpp/hand_input.cpp)) locates the aim rays and
   hand joints, and detects the pinch from the gap between the fingertip surfaces (joint distance
   minus joint radii).

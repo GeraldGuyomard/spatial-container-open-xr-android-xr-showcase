@@ -62,6 +62,12 @@ object ContainerRenderer {
         nativeRequestImmersive()
     }
 
+    /** Shows or hides the scene mesh wireframe. */
+    fun setMeshVisible(visible: Boolean) = nativeSetMeshVisible(visible)
+
+    /** One line about the scene mesh (state and figures), or empty while it's unavailable. */
+    fun meshSummary(): String = nativeGetMeshSummary()
+
     /** Removes every placed cube. */
     fun clearPlaced() {
         Log.i(LogTag, "Clear button pressed")
@@ -75,4 +81,6 @@ object ContainerRenderer {
     private external fun nativeGetPlacedCount(): Int
     private external fun nativeRequestImmersive()
     private external fun nativeClearPlaced()
+    private external fun nativeSetMeshVisible(visible: Boolean)
+    private external fun nativeGetMeshSummary(): String
 }

@@ -24,6 +24,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -100,6 +101,19 @@ public:
     std::array<XrVector3f, 4> corners{};  // In order around the square.
 };
 
+class SceneMeshData;  // scene_mesh.h
+
+// The scene mesh to upload (whether or not it's visible) and whether to draw it.
+class SceneMeshView
+{
+public:
+    bool visible = false;
+    std::shared_ptr<const SceneMeshData> data;
+};
+
+// The scene mesh's colour: lime, unlike the planes (cyan, magenta), markers and buttons.
+constexpr std::array<float, 3> kSceneMeshColor{0.55f, 0.95f, 0.35f};
+
 class SceneInput
 {
 public:
@@ -109,6 +123,7 @@ public:
     std::array<SceneRay, 2> rays{};
     std::vector<SceneCube> cubes;
     SceneButton exitButton{};
+    SceneMeshView mesh{};
 };
 
 // Most draws per eye: one for all the lines, the rest for cubes.
@@ -122,7 +137,8 @@ public:
     enum class Mesh
     {
         Cube,
-        Lines
+        Lines,
+        SceneMesh,  // SceneDraws::mesh, as an indexed line list.
     };
 
     Mesh mesh = Mesh::Cube;
@@ -136,6 +152,7 @@ class SceneDraws
 public:
     std::vector<Draw> draws;    // At most kMaxDraws.
     std::vector<Vertex> lines;  // Line list in world space, drawn by the Lines draw.
+    SceneMeshView mesh{};       // Drawn by the SceneMesh draw.
 };
 
 void buildScene(const SceneInput& input, SceneDraws* out);

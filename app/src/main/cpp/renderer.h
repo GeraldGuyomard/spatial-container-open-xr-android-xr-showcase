@@ -41,6 +41,7 @@
 #include <memory>
 
 #include "handle_ptr.h"
+#include "mesh_arena.h"
 #include "scene.h"
 
 class RenderTarget;
@@ -129,6 +130,8 @@ private:
     wgpu::Buffer
             _lineBuffer;  // The frame's line vertices (kMaxLineVertices), rewritten each frame.
     wgpu::BindGroup _bindGroup;
+    // The scene mesh: one vertex and one index buffer, updated per changed submesh.
+    std::unique_ptr<MeshArena> _meshArena;
     GlobalRefPtr _surfaceRef;  // The swapchain's Java Surface.
     XrSwapchainPtr _swapchain;
     ANativeWindowPtr _window;

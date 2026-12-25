@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <span>
 #include <string>
@@ -122,6 +123,19 @@ bool XrApp::initialize()
     {
         LOGE("Plane tracking extensions are missing: planes are off");
     }
+    if (_hasSceneMeshing)
+    {
+        _sceneMesh = std::make_unique<SceneMeshTracker>();
+        if (!_sceneMesh->initialize(_instance.get(), _systemId, _session.get()))
+        {
+            _sceneMesh.reset();
+        }
+    }
+    else
+    {
+        LOGE("%s is missing: the mesh is off", XR_ANDROID_SCENE_MESHING_EXTENSION_NAME);
+    }
+    _meshAvailable = _sceneMesh != nullptr;
     // The aim rays don't need hand tracking: only the pinch does.
     _handInput = std::make_unique<HandInput>();
     if (!_hasHandTracking)
@@ -181,6 +195,8 @@ bool XrApp::_createInstance()
                         {
                             return hasExtension(available, name);
                         });
+    _hasSceneMeshing = hasExtension(available, XR_ANDROID_SCENE_MESHING_EXTENSION_NAME);
+    if (_hasSceneMeshing) extensions.push_back(XR_ANDROID_SCENE_MESHING_EXTENSION_NAME);
     if (_hasPlaneTracking)
     {
         for (const char* name : kPlaneTrackingExtensions) extensions.push_back(name);
@@ -621,6 +637,32 @@ void XrApp::_updateInteraction(XrTime time)
         const std::array<XrSpace, 2> aimSpaces{_aimSpaces[0].get(), _aimSpaces[1].get()};
         _handInput->update(_worldSpace.get(), time, aimSpaces);
     }
+    if (_sceneMesh != nullptr)
+    {
+        static const std::vector<Plane> kNoPlanes;
+        const auto start = std::chrono::steady_clock::now();
+        XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
+        if (XR_SUCCEEDED(xrLocateSpace(_viewSpace.get(), _worldSpace.get(), time, &head)) &&
+            (head.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0)
+        {
+            _sceneMesh->request(_worldSpace.get(), head.pose.position, time,
+                                _planeTracker != nullptr ? _planeTracker->planes() : kNoPlanes);
+        }
+        _meshData = _sceneMesh->latest();
+        const SceneMeshStats stats = _sceneMesh->stats();
+        if (stats.generation != _meshStats.generation || stats.state != _meshStats.state)
+        {
+            std::lock_guard<std::mutex> lock(_meshStatsMutex);
+            _meshStats = stats;
+        }
+        if (!_loggedMeshHandoff && _meshData != nullptr)
+        {
+            LOGI("Scene mesh hand-off on the render thread: %.3f ms (request + latest + stats)",
+                 std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start)
+                         .count());
+            _loggedMeshHandoff = true;
+        }
+    }
     const bool exitPressed = _updateExitButton(time);
     if (exitPressed) _requestBoundsMode(XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT);
     for (int index = 0; index < 2; ++index)
@@ -773,6 +815,10 @@ SceneInput XrApp::_buildSceneInput(float timeSeconds) const
     }
     for (const PlacedCube& cube : _placed)
         input.cubes.push_back({cube.base, _seconds(cube.placedAt)});
+    if (_meshData != nullptr)
+    {
+        input.mesh = {_meshVisible, _meshData};
+    }
     if (_exitButton.visible)
     {
         const XrVector3f r = _exitButton.right * kExitHalf, u = _exitButton.up * kExitHalf;

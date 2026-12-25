@@ -24,12 +24,14 @@
 #include <array>
 #include <atomic>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include "hand_input.h"
 #include "handle_ptr.h"
 #include "plane_tracker.h"
 #include "renderer.h"
+#include "scene_mesh.h"
 
 // Owns the OpenXR instance and session and one self-rendering, bounded Spatial Container. The
 // container draws, around the user, the horizontal planes found in the room (PlaneTracker), a ray
@@ -57,6 +59,13 @@ public:
     // Thread-safe: called from the UI thread.
     void requestClear() { _clearRequested = true; }
     void requestImmersive() { _immersiveRequested = true; }
+    void setMeshVisible(bool visible) { _meshVisible = visible; }
+    SceneMeshStats meshStats() const
+    {
+        std::lock_guard<std::mutex> lock(_meshStatsMutex);
+        return _meshStats;
+    }
+    bool hasMesh() const { return _meshAvailable; }
     int horizontalPlaneCount() const { return _horizontalPlaneCount; }
     int verticalPlaneCount() const { return _verticalPlaneCount; }
     int placedCount() const { return _placedCount; }
@@ -125,6 +134,10 @@ private:
     jobject _activity = nullptr;  // Global ref owned by the caller.
     std::atomic<bool> _clearRequested{false};
     std::atomic<bool> _immersiveRequested{false};
+    std::atomic<bool> _meshVisible{true};
+    std::atomic<bool> _meshAvailable{false};
+    mutable std::mutex _meshStatsMutex;
+    SceneMeshStats _meshStats{};  // A copy for the UI thread, under _meshStatsMutex.
     std::atomic<int> _horizontalPlaneCount{0};
     std::atomic<int> _verticalPlaneCount{0};
     std::atomic<int> _placedCount{0};
@@ -139,6 +152,8 @@ private:
     bool _hasHandTracking = false;
     bool _hasPlaneTracking = false;
     bool _hasPlaneSubsumedBy = false;  // XR_ANDROID_spatial_component_subsumed_by.
+    bool _hasSceneMeshing = false;
+    bool _loggedMeshHandoff = false;
     XrTime _startTime = 0;
 
     // Container state, from the runtime's events.
@@ -162,9 +177,9 @@ private:
 
     // Owned objects. Members are destroyed in reverse declaration order, so the order below is
     // the teardown order read bottom-up: the container (its render target, space and handle), the
-    // hand trackers, the plane tracker, the world and aim spaces and action set, the session, the
-    // GPU device (after the session that used it), the instance, and last the thread's JNI
-    // attachment (global refs are deleted through it until then).
+    // hand trackers, the scene mesh tracker, the plane tracker, the world and aim spaces and action
+    // set, the session, the GPU device (after the session that used it), the instance, and last the
+    // thread's JNI attachment (global refs are deleted through it until then).
     AttachedJniEnvPtr _env;
     XrInstancePtr _instance;
     std::unique_ptr<Renderer> _renderer;
@@ -174,6 +189,9 @@ private:
     XrSpacePtr _worldSpace;
     XrSpacePtr _viewSpace;  // The head, to turn the exit button toward it.
     std::unique_ptr<PlaneTracker> _planeTracker;
+    std::unique_ptr<SceneMeshTracker> _sceneMesh;
+    // The wireframe drawn this frame, kept alive while the frame uses it.
+    std::shared_ptr<const SceneMeshData> _meshData;
     std::unique_ptr<HandInput> _handInput;
     XrSpatialContainerPtr _container;
     XrSpacePtr _containerSpace;
