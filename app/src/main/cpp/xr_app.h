@@ -69,6 +69,10 @@ public:
     int horizontalPlaneCount() const { return _horizontalPlaneCount; }
     int verticalPlaneCount() const { return _verticalPlaneCount; }
     int placedCount() const { return _placedCount; }
+    // The width the container is created with, in meters, before the runtime adjusts it.
+    static float suggestedContainerWidth();
+    // Whether the runtime currently lets the container receive input; safe from any thread.
+    bool isInteractable() const { return _interactable; }
 
 private:
     // What the container submits in xrEndFrame; must stay alive until that call.
@@ -94,6 +98,9 @@ private:
     void _requestBoundsMode(XrSpatialContainerBoundsModeEXT mode);
     // Places the exit button above the left palm while immersive, and checks the right hand's ray
     // against it. Returns true if the right hand pinched it this frame.
+    // Whether our ray and pinch act: while the container is interactable, and always in immersive
+    // mode, where the palm exit button is the only way out.
+    bool _inputActive() const;
     bool _updateExitButton(XrTime time);
     bool _createContainer();
     void _destroyContainer();
@@ -158,7 +165,13 @@ private:
 
     // Container state, from the runtime's events.
     bool _visible = false;
-    bool _interactable = false;
+    // Set by the runtime only (XR_EXT_spatial_container): read by the UI thread too.
+    std::atomic<bool> _interactable{false};
+    // A hand's pinch counts only once the hand has been seen open while input is active, so the
+    // pinch that gives focus back to the container doesn't also place a cube.
+    std::array<bool, 2> _pinchArmed{};
+    bool _loggedIgnoredPinch = false;    // One log per period without input.
+    std::array<bool, 2> _wasPinching{};  // For the pinch trace: logs each close and open.
     bool _rendering = false;
     bool _closed = false;
     bool _lastCanSubmit = false;

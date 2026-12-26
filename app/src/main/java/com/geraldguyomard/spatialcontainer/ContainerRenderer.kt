@@ -53,6 +53,12 @@ object ContainerRenderer {
     /** Number of cubes placed with a pinch. */
     fun placedCount(): Int = nativeGetPlacedCount()
 
+    /** The container's width as the app asks for it, in meters (the runtime may adjust it). */
+    fun suggestedContainerWidth(): Float = nativeGetSuggestedContainerWidth()
+
+    /** Whether the system currently lets the container receive input (its focus). */
+    fun isInteractable(): Boolean = nativeIsInteractable()
+
     /**
      * Switches the container to immersive mode: no bounds, no system handle, no Compose panels.
      * Leave it with the red button above the left palm (pinch it with the right hand).
@@ -79,6 +85,8 @@ object ContainerRenderer {
     private external fun nativeGetHorizontalPlaneCount(): Int
     private external fun nativeGetVerticalPlaneCount(): Int
     private external fun nativeGetPlacedCount(): Int
+    private external fun nativeIsInteractable(): Boolean
+    private external fun nativeGetSuggestedContainerWidth(): Float
     private external fun nativeRequestImmersive()
     private external fun nativeClearPlaced()
     private external fun nativeSetMeshVisible(visible: Boolean)
