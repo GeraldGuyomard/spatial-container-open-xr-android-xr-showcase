@@ -69,6 +69,8 @@ public:
     int horizontalPlaneCount() const { return _horizontalPlaneCount; }
     int verticalPlaneCount() const { return _verticalPlaneCount; }
     int placedCount() const { return _placedCount; }
+    // The width the container is created with, in meters, before the runtime adjusts it.
+    static float suggestedContainerWidth();
     // Whether the runtime currently lets the container receive input; safe from any thread.
     bool isInteractable() const { return _interactable; }
 

@@ -41,9 +41,10 @@
 namespace
 {
 
-// As large as the room: the runtime grants what it allows (3.57 m on the Aura). Content is drawn
-// beyond the box anyway, since the layer turns volume clipping off.
-constexpr XrExtent3Df kSuggestedBounds = {8.0f, 3.0f, 8.0f};
+// A 1 m box: small enough for the Compose panel to start just outside it, and for its white base
+// (which starts moving the container when pinched) to stay out of the way. Content is drawn beyond
+// the box anyway, since the layer turns volume clipping off.
+constexpr XrExtent3Df kSuggestedBounds = {1.0f, 1.0f, 1.0f};
 // Length of the ray when it hits nothing.
 constexpr float kRayLength = 2.0f;
 // The exit button: its half size, how far it floats off the left palm, and how directly the palm
@@ -86,6 +87,11 @@ const char* handName(int hand)
 }
 
 }  // namespace
+
+float XrApp::suggestedContainerWidth()
+{
+    return kSuggestedBounds.width;
+}
 
 XrApp::~XrApp()
 {

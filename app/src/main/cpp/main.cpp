@@ -125,6 +125,13 @@ Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetPlacedCount(
     return gApp != nullptr ? gApp->placedCount() : 0;
 }
 
+extern "C" JNIEXPORT jfloat JNICALL
+Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeGetSuggestedContainerWidth(JNIEnv*,
+                                                                                            jobject)
+{
+    return XrApp::suggestedContainerWidth();
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_geraldguyomard_spatialcontainer_ContainerRenderer_nativeIsInteractable(JNIEnv*, jobject)
 {

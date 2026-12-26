@@ -64,8 +64,10 @@ private const val HandTracking = "android.permission.HAND_TRACKING"
 private const val SceneUnderstanding = "android.permission.SCENE_UNDERSTANDING_COARSE"
 private const val SceneUnderstandingFine = "android.permission.SCENE_UNDERSTANDING_FINE"
 
-// How far left of center the control panel starts, in meters.
-private const val PanelOffsetMeters = 0.8f
+// The control panel's size, and the gap between it and the container's left side, in meters.
+private val PanelWidth = 520.dp
+private val PanelHeight = 600.dp
+private const val PanelGapMeters = 0.1f
 
 /** Which features the user allowed; null until both permission requests are answered. */
 private data class Permissions(val hands: Boolean, val planes: Boolean, val mesh: Boolean)
@@ -94,14 +96,28 @@ class MainActivity : ComponentActivity() {
                 }
                 Subspace {
                     // The container and this panel both start centered at eye level: start the
-                    // panel to the left so it doesn't sit in the middle of the container.
-                    // Meters to pixels with SceneCore's density, then pixels to dp with Compose's.
-                    val pixels = checkNotNull(LocalSession.current).scene.virtualPixelDensity
-                        .convertMetersToPixels(PanelOffsetMeters)
-                    val panelOffset = with(LocalDensity.current) { pixels.toDp() }
+                    // panel just outside the container's left side. Dp and meters convert through
+                    // pixels, with Compose's density and SceneCore's pixel density.
+                    val pixelDensity = checkNotNull(LocalSession.current).scene.virtualPixelDensity
+                    val density = LocalDensity.current
+                    val panelWidthMeters =
+                        pixelDensity.convertPixelsToMeters(with(density) { PanelWidth.toPx() })
+                    val offsetMeters = ContainerRenderer.suggestedContainerWidth() / 2 +
+                        PanelGapMeters + panelWidthMeters / 2
+                    val panelOffset = with(density) {
+                        pixelDensity.convertMetersToPixels(offsetMeters).toDp()
+                    }
+                    LaunchedEffect(offsetMeters) {
+                        Log.i(
+                            LogTag,
+                            "Panel starts %.2f m left of center (panel %.2f m wide)".format(
+                                offsetMeters, panelWidthMeters
+                            ),
+                        )
+                    }
                     SpatialPanel(
-                        SubspaceModifier.offset(x = -panelOffset).width(520.dp).height(600.dp)
-                            .movable().resizable()
+                        SubspaceModifier.offset(x = -panelOffset).width(PanelWidth)
+                            .height(PanelHeight).movable().resizable()
                     ) {
                         ControlPanel(permissions)
                     }
