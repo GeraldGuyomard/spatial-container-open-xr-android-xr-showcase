@@ -171,7 +171,7 @@ private fun ControlPanel(permissions: Permissions?) {
                     Text("Placed: $placed")
                     Text(
                         if (interactable) "Container: focused"
-                        else "Container: not focused — pinch it to interact"
+                        else "Container: being moved — pinch outside it to finish"
                     )
                     if (meshSummary.isNotEmpty()) {
                         Row(

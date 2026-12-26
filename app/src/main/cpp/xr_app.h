@@ -168,7 +168,8 @@ private:
     // A hand's pinch counts only once the hand has been seen open while input is active, so the
     // pinch that gives focus back to the container doesn't also place a cube.
     std::array<bool, 2> _pinchArmed{};
-    bool _loggedIgnoredPinch = false;  // One log per period without input.
+    bool _loggedIgnoredPinch = false;    // One log per period without input.
+    std::array<bool, 2> _wasPinching{};  // For the pinch trace: logs each close and open.
     bool _rendering = false;
     bool _closed = false;
     bool _lastCanSubmit = false;

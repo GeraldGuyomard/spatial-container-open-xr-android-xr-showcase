@@ -680,6 +680,15 @@ void XrApp::_updateInteraction(XrTime time)
     {
         if (_handInput == nullptr) break;
         const HandState& hand = _handInput->hand(index);
+        // Pinch trace, to work out the runtime's focus rule: every close and open, whatever the
+        // focus, with what the container's state was at that moment.
+        if (hand.pinching != _wasPinching[index])
+        {
+            LOGI("Pinch trace: %s hand %s, gap %.1f mm, aim %d, container interactable %d",
+                 handName(index), hand.pinching ? "closed" : "opened", hand.pinchGap * 1000.0f,
+                 hand.aimValid, _interactable.load());
+            _wasPinching[index] = hand.pinching;
+        }
         if (!active)
         {
             _pinchArmed[index] = false;
