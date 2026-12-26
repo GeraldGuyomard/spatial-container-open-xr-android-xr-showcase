@@ -49,6 +49,11 @@ Two limitations of bounded mode, seen on the XREAL Aura, are why the app offers 
   system handles to move and resize it, and no OpenXR call turns them off. Where the container
   overlaps the area you point at, the system takes the pinch for its handles: the app's ray and hit
   marker don't show and pinch-to-place doesn't work until the container is moved aside.
+- **Focus belongs to the system.** Pinching the Compose panel, or the container's outline or
+  handles, moves focus away from the container; only the runtime decides what is interactable.
+  So the app's ray and pinch only act while the container is interactable (and always in
+  immersive mode): otherwise the system pointer is the only one, and pinching the container gives
+  it focus back. The panel shows which state it's in.
 
 Immersive mode has neither problem: it has no bounds and no handles, and content shows all around
 you.

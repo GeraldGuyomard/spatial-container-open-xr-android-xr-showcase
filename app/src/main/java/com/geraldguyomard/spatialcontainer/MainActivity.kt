@@ -43,7 +43,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.xr.compose.platform.LocalSession
 import androidx.xr.compose.spatial.Subspace
 import androidx.xr.compose.subspace.SpatialActivityPanel
 import androidx.xr.compose.subspace.SpatialPanel
@@ -51,14 +53,19 @@ import androidx.xr.compose.subspace.rememberSpatialActivityPanelController
 import androidx.xr.compose.subspace.layout.SubspaceModifier
 import androidx.xr.compose.subspace.layout.height
 import androidx.xr.compose.subspace.layout.movable
+import androidx.xr.compose.subspace.layout.offset
 import androidx.xr.compose.subspace.layout.resizable
 import androidx.xr.compose.subspace.layout.width
+import androidx.xr.scenecore.scene
 import kotlinx.coroutines.delay
 
 // Android XR permissions, as strings: not every compile SDK has them in android.Manifest.
 private const val HandTracking = "android.permission.HAND_TRACKING"
 private const val SceneUnderstanding = "android.permission.SCENE_UNDERSTANDING_COARSE"
 private const val SceneUnderstandingFine = "android.permission.SCENE_UNDERSTANDING_FINE"
+
+// How far left of center the control panel starts, in meters.
+private const val PanelOffsetMeters = 0.8f
 
 /** Which features the user allowed; null until both permission requests are answered. */
 private data class Permissions(val hands: Boolean, val planes: Boolean, val mesh: Boolean)
@@ -86,8 +93,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 Subspace {
+                    // The container and this panel both start centered at eye level: start the
+                    // panel to the left so it doesn't sit in the middle of the container.
+                    // Meters to pixels with SceneCore's density, then pixels to dp with Compose's.
+                    val pixels = checkNotNull(LocalSession.current).scene.virtualPixelDensity
+                        .convertMetersToPixels(PanelOffsetMeters)
+                    val panelOffset = with(LocalDensity.current) { pixels.toDp() }
                     SpatialPanel(
-                        SubspaceModifier.width(520.dp).height(600.dp).movable().resizable()
+                        SubspaceModifier.offset(x = -panelOffset).width(520.dp).height(600.dp)
+                            .movable().resizable()
                     ) {
                         ControlPanel(permissions)
                     }
@@ -126,6 +140,7 @@ private fun ControlPanel(permissions: Permissions?) {
     var horizontalPlanes by remember { mutableIntStateOf(0) }
     var verticalPlanes by remember { mutableIntStateOf(0) }
     var placed by remember { mutableIntStateOf(0) }
+    var interactable by remember { mutableStateOf(false) }
     var meshSummary by remember { mutableStateOf("") }
     var showMesh by remember { mutableStateOf(true) }
     // The counts are owned by the native container; poll them.
@@ -134,6 +149,7 @@ private fun ControlPanel(permissions: Permissions?) {
             horizontalPlanes = ContainerRenderer.horizontalPlaneCount()
             verticalPlanes = ContainerRenderer.verticalPlaneCount()
             placed = ContainerRenderer.placedCount()
+            interactable = ContainerRenderer.isInteractable()
             meshSummary = ContainerRenderer.meshSummary()
             delay(200)
         }
@@ -153,6 +169,10 @@ private fun ControlPanel(permissions: Permissions?) {
                     if (!permissions.mesh) Text("Fine scene permission denied: the mesh is off.")
                     Text("Planes: $horizontalPlanes horizontal (cyan) · $verticalPlanes vertical (magenta)")
                     Text("Placed: $placed")
+                    Text(
+                        if (interactable) "Container: focused"
+                        else "Container: not focused — pinch it to interact"
+                    )
                     if (meshSummary.isNotEmpty()) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),

@@ -560,7 +560,18 @@ void XrApp::_handleContainerEvent(const XrEventDataBuffer& event)
                     reinterpret_cast<const XrEventDataSpatialContainerInteractableChangedEXT*>(
                             &event)
                             ->interactable == XR_TRUE;
-            LOGI("Container interactable: %d", _interactable);
+            LOGI("Container interactable: %d", _interactable.load());
+            if (_handInput != nullptr)
+            {
+                // Does hand data keep flowing without focus? The runtime decides what's
+                // interactable; the hands are tracked regardless.
+                for (int index = 0; index < 2; ++index)
+                {
+                    const HandState& hand = _handInput->hand(index);
+                    LOGI("  %s hand: aim %d, joints %d, pinch gap %.1f mm", handName(index),
+                         hand.aimValid, hand.jointsValid, hand.pinchGap * 1000.0f);
+                }
+            }
             break;
         case XR_TYPE_EVENT_DATA_SPATIAL_CONTAINER_BOUNDS_CHANGED_EXT:
         {
@@ -663,14 +674,44 @@ void XrApp::_updateInteraction(XrTime time)
             _loggedMeshHandoff = true;
         }
     }
+    // Without focus, the system's pointer is the only one acting: ours is hidden and ignored.
+    const bool active = _inputActive();
+    for (int index = 0; index < 2; ++index)
+    {
+        if (_handInput == nullptr) break;
+        const HandState& hand = _handInput->hand(index);
+        if (!active)
+        {
+            _pinchArmed[index] = false;
+            if (hand.pinchStarted && !_loggedIgnoredPinch)
+            {
+                LOGI("Pinch ignored with the %s hand: container not interactable", handName(index));
+                _loggedIgnoredPinch = true;
+            }
+        }
+        else if (!hand.pinching)
+        {
+            _pinchArmed[index] = true;
+        }
+    }
+    if (active) _loggedIgnoredPinch = false;
+    _hitValid = {};
+    _exitButton.visible = false;
+    _exitButton.hovered = false;
+    if (!active)
+    {
+        _placedCount = static_cast<int>(_placed.size());
+        return;
+    }
+
     const bool exitPressed = _updateExitButton(time);
     if (exitPressed) _requestBoundsMode(XR_SPATIAL_CONTAINER_BOUNDS_MODE_BOUNDED_EXT);
     for (int index = 0; index < 2; ++index)
     {
-        _hitValid[index] = false;
         if (_handInput == nullptr || _planeTracker == nullptr) continue;
         const HandState& hand = _handInput->hand(index);
         if (!hand.aimValid) continue;
+        const bool pinchStarted = hand.pinchStarted && _pinchArmed[index];
         _hitValid[index] = _planeTracker->raycast(hand.rayOrigin, hand.rayDirection, &_hits[index]);
         // The exit button is in front of any plane behind it, and takes the right hand's pinch.
         if (index == 1 && _exitButton.hovered &&
@@ -682,7 +723,7 @@ void XrApp::_updateInteraction(XrTime time)
             continue;
         }
         // Cubes rest on horizontal planes; the ray still stops on walls.
-        if (hand.pinchStarted && _hitValid[index] &&
+        if (pinchStarted && _hitValid[index] &&
             _hits[index].orientation == Plane::Orientation::Horizontal)
         {
             if (_placed.size() >= kMaxPlaced) _placed.erase(_placed.begin());  // Oldest first.
@@ -691,12 +732,17 @@ void XrApp::_updateInteraction(XrTime time)
                  handName(index), _hits[index].point.x, _hits[index].point.y, _hits[index].point.z,
                  _placed.size());
         }
-        else if (hand.pinchStarted)
+        else if (pinchStarted)
         {
             LOGI("Pinch with the %s hand, not on a horizontal plane", handName(index));
         }
     }
     _placedCount = static_cast<int>(_placed.size());
+}
+
+bool XrApp::_inputActive() const
+{
+    return _interactable || _boundsMode == XR_SPATIAL_CONTAINER_BOUNDS_MODE_IMMERSIVE_EXT;
 }
 
 bool XrApp::_updateExitButton(XrTime time)
@@ -743,7 +789,7 @@ bool XrApp::_updateExitButton(XrTime time)
     button.hovered = true;
     button.distance = t;
     button.hitPoint = point;
-    if (right.pinchStarted)
+    if (right.pinchStarted && _pinchArmed[1])
     {
         LOGI("Exit button pinched: leaving immersive mode");
         return true;
@@ -803,7 +849,7 @@ SceneInput XrApp::_buildSceneInput(float timeSeconds) const
         {
             const HandState& hand = _handInput->hand(index);
             SceneRay& ray = input.rays[index];
-            ray.visible = hand.aimValid;
+            ray.visible = hand.aimValid && _inputActive();
             if (!ray.visible) continue;
             ray.origin = hand.rayOrigin;
             ray.hit = _hitValid[index];
